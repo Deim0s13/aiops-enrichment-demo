@@ -206,6 +206,16 @@ Lessons from the first real run, now reflected in the code and the setup guide:
 
 **Estimate:** 1.5 days.
 
+### Backlog
+
+Parked for later, in no particular order. Each needs a short design note before it is built.
+
+| ID | Item | Notes |
+|---|---|---|
+| B1 | Evaluation regression suite for the enrichment service: fixed cases with frozen evidence, corpus and vendor pages, several runs per case, mechanical scoring (outcome, documented fix ID, valid citations, scrubbing, injection flags, now or follow-up timing), results logged to MLflow by prompt, policy, review and model version. Covers `/v1/draft-resolution` too | Run before changing a prompt, policy, reviewer or model. Builds on the model selection test's case format and scoring (OI04), which tests the bare model with the first prompt, not the service as built |
+| B2 | Judge model for offline evaluation: a larger or different model scoring the free text (accuracy, specificity, usefulness) with narrow yes, partly or no questions, calibrated against a small set of human-graded answers | The runtime citation check (review-v2) is the same 8B model, so it shares that model's blind spots. A second judge needs its own GPU, and in a bank it sits inside the same boundary as the production model |
+| B3 | Continuous evaluation across permutations (model, prompt, context, embedding model, retrieval method such as keyword, embedding or hybrid), run as OpenShift AI pipelines and tracked in MLflow; EvalHub for the model dimension (lm-eval, garak, GuideLLM); AutoRAG for the retrieval dimension | A shared platform capability across detect, enrich, act and author, so its own artefact. Vary one dimension at a time from a baseline. AutoRAG and AutoML are Technology Preview in OpenShift AI 3.5. Related: LF Edge InfiniEdge AI, AIOps workstream 8, whose first focus is a comparable test harness. Anomaly detection belongs to the detect use case |
+
 ## 3 Milestones and build phases
 
 | Phase | M0 | M1 | M2 | M3 | M4 | M5 | M6 |

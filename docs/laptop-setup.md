@@ -290,14 +290,21 @@ Once you have a demo environment and have loaded the cluster secrets, run it wit
 podman stop aiops-demo-vault
 ```
 
-**To start it again**, or after a laptop restart, run the playbook with your unseal key. It starts the container and unseals Vault, which always starts sealed:
+**To start it again**, or after a laptop restart, run the playbook with your unseal key. It starts the container and unseals Vault, which always starts sealed. Run each command on its own; the second prints a prompt and waits, and nothing shows as you paste:
 
 ```bash
 podman machine start
-read -rs AIOPS_VAULT_UNSEAL_KEY && export AIOPS_VAULT_UNSEAL_KEY
-ansible-playbook playbooks/00_secrets.yml
-unset AIOPS_VAULT_UNSEAL_KEY
 ```
+
+```bash
+printf 'Unseal key: ' && read -rs AIOPS_VAULT_UNSEAL_KEY && echo && export AIOPS_VAULT_UNSEAL_KEY
+```
+
+```bash
+ansible-playbook playbooks/00_secrets.yml ; unset AIOPS_VAULT_UNSEAL_KEY
+```
+
+If `podman machine start` says the machine is already running, skip it.
 
 **For each new demo environment**, issue new AppRole secret IDs at the same time as you load the new cluster token. Secret IDs expire after 7 days, and issuing new ones revokes the previous ones:
 
@@ -335,6 +342,7 @@ ansible-navigator run playbooks/00_preflight.yml \
 | `AttributeError: module 'dataclasses' has no attribute '_is_type'` | The virtual environment uses a Python that ansible-core does not support yet, usually after Homebrew upgrades `python3`. Recreate it with Python 3.14, as in step 1 |
 | "This run uses verbosity 3" | Secrets are not resolved at `-vvv` and above, because some modules print credentials at that verbosity (see SECURITY.md). Use `-vv` |
 | Preflight: "Cannot reach Vault at http://host.containers.internal:8200" | The Vault container is not running (`podman ps`), or the Podman machine is stopped. On Linux, `host.containers.internal` may not reach a port bound to `127.0.0.1`: set `AIOPS_VAULT_ADDR=http://127.0.0.1:8200` and add `--execution-environment-container-options="--net=host"` |
+| `ansible-navigator`: "Cannot reach Vault at http://127.0.0.1:8200", while `ansible-playbook playbooks/00_secrets.yml` says Vault is running and unsealed | `AIOPS_VAULT_ADDR` is set to `http://127.0.0.1:8200` in this terminal. Inside the execution environment container, `127.0.0.1` is the container itself, not the laptop. Run `unset AIOPS_VAULT_ADDR` (and remove it from your shell profile, if it is there), then run the phase again. The exception is `playbooks/07_execution_environment.yml`, which runs on the laptop with `ansible-playbook` and uses `127.0.0.1` on purpose |
 | "Vault is sealed" | The laptop or Podman machine restarted. Unseal as above |
 | "Vault refused the ... AppRole login" or "approle.env has no credentials for ..." | The secret IDs expired or were rotated, or `approle.env` was not sourced in this terminal. Issue new ones as above |
 | "The ServiceNow PDI is hibernating" | Sign in at developer.servicenow.com to wake it, and wait until it shows as online. Preflight, phases 04, 07 and 08, `verify.yml` and `reset.yml` all check first. PDIs hibernate after a period without use and are reclaimed if left long enough |
