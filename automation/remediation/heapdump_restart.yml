@@ -1,0 +1,22 @@
+---
+# Remediate | payments-heapdump-restart (M5.1, DD35): the catalogued level 2 job the work note links
+# to. Launched by the on-call engineer, signed in to AAP as themselves; nobody else has the right to.
+# Vars from the survey: remediation_incident and remediation_pod. From the job template:
+# remediation_job_id, remediation_services, remediation_service_map and remediation_assignment_group.
+# It acts in the cluster as aiops-remediation and records what it did on the incident as svc-automation.
+- name: "Remediate | Capture a heap dump and restart the pod"
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Capture a heap dump, restart the pod and record it on the incident
+      ansible.builtin.include_role:
+        name: demo.aiops.remediate_heapdump_restart
+      vars:
+        remediate_heapdump_restart_incident: "{{ remediation_incident | default('') | string | trim | upper }}"
+        remediate_heapdump_restart_pod: "{{ remediation_pod | default('') | string | trim | lower }}"
+        remediate_heapdump_restart_job_id: "{{ remediation_job_id }}"
+        remediate_heapdump_restart_services: "{{ remediation_services }}"
+        remediate_heapdump_restart_service_map: "{{ remediation_service_map }}"
+        remediate_heapdump_restart_assignment_group: "{{ remediation_assignment_group }}"
+        remediate_heapdump_restart_launched_by: "{{ awx_user_name | default('', true) }}"
+        remediate_heapdump_restart_aap_job: "{{ awx_job_id | default('', true) | string }}"

@@ -1,0 +1,179 @@
+---
+# payments-heapdump-restart (M5.1, DD35). Nothing changes until both the incident and the pod pass
+# their checks: the survey's answers are the engineer's, but the job decides what they may touch.
+
+- name: Check the answers' form before using them
+  ansible.builtin.assert:
+    that:
+      - remediate_heapdump_restart_incident is match('^INC[0-9]{7,10}$')
+      - remediate_heapdump_restart_pod is match('^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$')
+    fail_msg: >-
+      "{{ remediate_heapdump_restart_incident | string | truncate(20) }}" and "{{ remediate_heapdump_restart_pod | string | truncate(70) }}"
+      are not an incident number (such as INC0010023) and a pod name. Nothing was changed.
+    quiet: true
+
+- name: Read the incident, if it is still open
+  servicenow.itsm.api_info:
+    resource: incident
+    sysparm_query: "number={{ remediate_heapdump_restart_incident }}^stateNOT IN6,7,8"
+    display_value: "true"
+    columns: [sys_id, number, cmdb_ci, assignment_group]
+  register: remediate_heapdump_restart_found
+  until: remediate_heapdump_restart_found is not failed
+  retries: 3
+  delay: 5
+
+- name: Keep the incident
+  ansible.builtin.set_fact:
+    remediate_heapdump_restart_inc: "{{ remediate_heapdump_restart_found.record | first | default({}) }}"
+
+- name: Stop unless the incident is open, with the on-call group, and about a service this job is for
+  ansible.builtin.assert:
+    that:
+      - remediate_heapdump_restart_inc | length > 0
+      - remediate_heapdump_restart_inc.assignment_group | default('') == remediate_heapdump_restart_assignment_group
+      - remediate_heapdump_restart_inc.cmdb_ci | default('') in remediate_heapdump_restart_services
+      - remediate_heapdump_restart_inc.cmdb_ci | default('') in remediate_heapdump_restart_service_map
+    fail_msg: >-
+      {{ ('There is no open incident ' ~ remediate_heapdump_restart_incident ~ '.') if not remediate_heapdump_restart_inc
+         else (remediate_heapdump_restart_incident ~ ' is about ' ~ (remediate_heapdump_restart_inc.cmdb_ci or 'no configuration item')
+               ~ ', assigned to ' ~ (remediate_heapdump_restart_inc.assignment_group or 'no group') ~ '; '
+               ~ remediate_heapdump_restart_job_id ~ ' is only for ' ~ remediate_heapdump_restart_services | join(', ')
+               ~ ' incidents with ' ~ remediate_heapdump_restart_assignment_group ~ '.') }} Nothing was changed.
+    quiet: true
+
+- name: Keep where the service runs
+  ansible.builtin.set_fact:
+    remediate_heapdump_restart_where: "{{ remediate_heapdump_restart_service_map[remediate_heapdump_restart_inc.cmdb_ci] }}"
+
+- name: Read the pod
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: "{{ remediate_heapdump_restart_where.namespace }}"
+    name: "{{ remediate_heapdump_restart_pod }}"
+  register: remediate_heapdump_restart_pod_found
+  until: remediate_heapdump_restart_pod_found is not failed
+  retries: 3
+  delay: 5
+
+- name: Keep the pod
+  ansible.builtin.set_fact:
+    remediate_heapdump_restart_old: "{{ remediate_heapdump_restart_pod_found.resources | first | default({}) }}"
+
+- name: Stop unless the pod is one of the service's, and has an address
+  ansible.builtin.assert:
+    that:
+      - remediate_heapdump_restart_old | length > 0
+      - remediate_heapdump_restart_old.metadata.labels.app | default('') == remediate_heapdump_restart_where.app
+      - remediate_heapdump_restart_old.status.podIP | default('') | length > 0
+    fail_msg: >-
+      {{ ('There is no pod ' ~ remediate_heapdump_restart_pod ~ ' in ' ~ remediate_heapdump_restart_where.namespace
+          ~ ': it may already have been replaced. The latest evidence in the incident names the current pod.')
+         if not remediate_heapdump_restart_old
+         else ('Pod ' ~ remediate_heapdump_restart_pod ~ ' is not a ' ~ remediate_heapdump_restart_where.app ~ ' pod, or has no address.') }}
+      Nothing was changed.
+    quiet: true
+
+# Through the service's own support endpoint, which only the AAP namespace can reach: the job needs no
+# right to run commands in the pod. The dump goes to the support volume, which outlives the pod.
+- name: Capture a heap dump to the support volume
+  ansible.builtin.uri:
+    url: "http://{{ remediate_heapdump_restart_old.status.podIP }}:{{ remediate_heapdump_restart_port }}/admin/heapdump"
+    method: POST
+    timeout: "{{ remediate_heapdump_restart_dump_timeout }}"
+    status_code: [-1, 200, 404, 500, 502, 503]
+  register: remediate_heapdump_restart_dump
+
+- name: Keep what the dump produced
+  ansible.builtin.set_fact:
+    remediate_heapdump_restart_dump_text: >-
+      {{ ('heap dump ' ~ remediate_heapdump_restart_dump.json.file ~ ' (' ~ (remediate_heapdump_restart_dump.json.bytes | int / 1048576) | round | int
+          ~ ' MB, heap ' ~ remediate_heapdump_restart_dump.json.heap_used_percent ~ '% used) written to the support volume')
+         if remediate_heapdump_restart_dump.status == 200 and (remediate_heapdump_restart_dump.json | default({})).file is defined
+         else ('no heap dump: the pod could not write one (' ~ (('HTTP ' ~ remediate_heapdump_restart_dump.status)
+               if remediate_heapdump_restart_dump.status > 0 else 'no answer') ~ '), perhaps because its container was
+               restarting or was killed while writing it; it was restarted anyway, to recover the service') }}
+
+- name: Restart the service with a new pod
+  kubernetes.core.k8s:
+    state: patched
+    api_version: apps/v1
+    kind: Deployment
+    namespace: "{{ remediate_heapdump_restart_where.namespace }}"
+    name: "{{ remediate_heapdump_restart_where.app }}"
+    definition:
+      spec:
+        template:
+          metadata:
+            annotations:
+              kubectl.kubernetes.io/restartedAt: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+  register: remediate_heapdump_restart_patch
+
+- name: Wait for the new pod to be ready
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: "{{ remediate_heapdump_restart_where.namespace }}"
+    label_selectors: ["app={{ remediate_heapdump_restart_where.app }}"]
+  register: remediate_heapdump_restart_pods
+  until: remediate_heapdump_restart_pods is not failed and remediate_heapdump_restart_ready_now | bool
+  retries: "{{ remediate_heapdump_restart_ready_retries }}"
+  delay: "{{ remediate_heapdump_restart_ready_delay }}"
+  failed_when: false
+  vars:
+    # The old pod gone, and a pod that is not being removed reporting Ready.
+    remediate_heapdump_restart_ready_now: >-
+      {{ remediate_heapdump_restart_pods.resources | default([]) | map(attribute='metadata.name')
+         | select('equalto', remediate_heapdump_restart_pod) | list | length == 0
+         and remediate_heapdump_restart_pods.resources | default([]) | selectattr('metadata.deletionTimestamp', 'undefined')
+             | map(attribute='status.conditions', default=[]) | map('selectattr', 'type', 'equalto', 'Ready')
+             | map('selectattr', 'status', 'equalto', 'True') | map('list') | select | list | length > 0 }}
+
+- name: Keep the new pod and whether it is ready
+  ansible.builtin.set_fact:
+    remediate_heapdump_restart_new: >-
+      {{ remediate_heapdump_restart_pods.resources | default([]) | rejectattr('metadata.name', 'equalto', remediate_heapdump_restart_pod)
+         | selectattr('metadata.deletionTimestamp', 'undefined') | map(attribute='metadata.name') | first | default('') }}
+    remediate_heapdump_restart_ready: >-
+      {{ remediate_heapdump_restart_pods.resources | default([]) | map(attribute='metadata.name')
+         | select('equalto', remediate_heapdump_restart_pod) | list | length == 0
+         and remediate_heapdump_restart_pods.resources | default([]) | selectattr('metadata.deletionTimestamp', 'undefined')
+             | map(attribute='status.conditions', default=[]) | map('selectattr', 'type', 'equalto', 'Ready')
+             | map('selectattr', 'status', 'equalto', 'True') | map('list') | select | list | length > 0 }}
+
+- name: Record what the job did on the incident
+  servicenow.itsm.api:
+    resource: incident
+    action: patch
+    sys_id: "{{ remediate_heapdump_restart_inc.sys_id }}"
+    data:
+      work_notes: >-
+        [Automation] {{ remediate_heapdump_restart_job_id }}, launched by {{ remediate_heapdump_restart_launched_by | default('an engineer', true) }}
+        in AAP job {{ remediate_heapdump_restart_aap_job | default('n/a', true) }}: {{ remediate_heapdump_restart_dump_text }};
+        pod {{ remediate_heapdump_restart_pod }} was replaced by {{ remediate_heapdump_restart_new or 'a new pod' }},
+        which {{ 'is ready' if remediate_heapdump_restart_ready | bool else 'was not yet ready when the job finished: check it' }}.
+        Watch for further OOMKilled restarts over the next 30 minutes before resolving the incident.
+  register: remediate_heapdump_restart_noted
+  until: remediate_heapdump_restart_noted is not failed
+  retries: 3
+  delay: 5
+
+- name: Report the outcome
+  ansible.builtin.set_stats:
+    data:
+      remediation_job: "{{ remediate_heapdump_restart_job_id }}"
+      remediation_incident: "{{ remediate_heapdump_restart_incident }}"
+      remediation_dump: "{{ (remediate_heapdump_restart_dump.json | default({})).file | default('') }}"
+      remediation_old_pod: "{{ remediate_heapdump_restart_pod }}"
+      remediation_new_pod: "{{ remediate_heapdump_restart_new }}"
+      remediation_ready: "{{ remediate_heapdump_restart_ready | bool }}"
+    per_host: false
+
+- name: Fail if the new pod did not become ready, so the engineer sees it
+  ansible.builtin.assert:
+    that: remediate_heapdump_restart_ready | bool
+    fail_msg: >-
+      {{ remediate_heapdump_restart_where.app }} was restarted but its new pod was not ready in time. The incident has a
+      work note saying so; check the pod.
+    quiet: true

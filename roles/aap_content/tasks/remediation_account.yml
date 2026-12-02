@@ -1,0 +1,30 @@
+---
+# DD35: the identity the catalogued remediation jobs run as in the cluster. A service account in the
+# AAP namespace; the application team's grant in the workload's namespace (phase 08) lets it read
+# that service's pods and restart its deployment, and nothing else. Like the diagnostics (DD20), the
+# job gets a time-limited token through an AAP credential.
+
+- name: Create the remediation service account
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: "{{ aap_content_remediation_sa }}"
+        namespace: "{{ aap_content_namespace }}"
+        labels: { app.kubernetes.io/part-of: aiops-enrichment-demo, app.kubernetes.io/component: remediation }
+
+- name: Give it a time-limited token
+  ansible.builtin.include_tasks: sa_token.yml
+  vars:
+    aap_content_sat_sa: "{{ aap_content_remediation_sa }}"
+    aap_content_sat_secret: "{{ aap_content_remediation_token_secret }}"
+    aap_content_sat_component: remediation
+
+- name: Keep the token and its expiry for the credential
+  ansible.builtin.set_fact:
+    aap_content_remediation_token: "{{ aap_content_sat_token }}"
+    aap_content_remediation_expires_at: "{{ aap_content_sat_expires_at }}"
+    aap_content_remediation_token_new: "{{ aap_content_sat_new }}"
+  no_log: true

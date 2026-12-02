@@ -49,6 +49,24 @@
         workload_namespace: "{{ demo_namespaces.workload }}"
       when: demo_reset_cluster | default(true) | bool
 
+    # DD35: the heap dumps the catalogued job left on the support volume, which outlives the pod.
+    - name: Clear the heap dumps from the support volume
+      ansible.builtin.include_role:
+        name: workload
+        tasks_from: trigger
+      vars:
+        workload_namespace: "{{ demo_namespaces.workload }}"
+        workload_caller_namespace: "{{ demo_namespaces.aap }}"
+        workload_trigger_path: /admin/support/clear
+      when: demo_reset_cluster | default(true) | bool
+
+    - name: Report the heap dumps cleared
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Cleared the support volume of heap dumps' if workload_trigger.status | default(-1) == 200
+             else 'Could not clear the support volume (HTTP ' ~ workload_trigger.status | default(-1) ~ '): payments-notify may not be deployed' }}
+      when: demo_reset_cluster | default(true) | bool
+
     - name: Say that the cluster was left alone
       ansible.builtin.debug:
         msg: >-

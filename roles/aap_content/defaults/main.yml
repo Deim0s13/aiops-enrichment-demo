@@ -90,6 +90,25 @@ aap_content_integration_rulebook: integration_alerts.yml
 aap_content_integration_rulebook_source: alertmanager
 aap_content_integration_activation: Monitoring integration
 
+# DD35: the catalogued remediation jobs, each launched by the on-call engineer under their own
+# authority, never by the AI or EDA identities. A catalogue entry (aap_content_catalogue) with a
+# template here gets a job template, and its link goes in the work note; the others stay advice only.
+aap_content_remediation_templates:
+  payments-heapdump-restart: "Remediate | payments-heapdump-restart"
+aap_content_remediation_playbooks:
+  payments-heapdump-restart: automation/remediation/heapdump_restart.yml
+# The on-call engineer in AAP, matching the engineer in ServiceNow: may launch the catalogued jobs and
+# nothing else. Their password is generated and kept in a Secret in the AAP namespace.
+aap_content_engineer_user: acme.oncall
+aap_content_engineer_user_secret: aap-acme-oncall
+# The jobs record what they did on the incident as svc-automation (phase 04), which may only add work
+# notes, and act in the cluster as aiops-remediation, which phase 08 lets restart payments-notify.
+aap_content_automation_servicenow_credential: "ServiceNow | svc-automation"
+aap_content_automation_servicenow_secret: servicenow-svc-automation
+aap_content_remediation_sa: aiops-remediation
+aap_content_remediation_credential: "OpenShift | aiops-remediation"
+aap_content_remediation_token_secret: aiops-remediation-token
+
 aap_content_secret_length: 40
 aap_content_ready_retries: 60
 aap_content_ready_delay: 10

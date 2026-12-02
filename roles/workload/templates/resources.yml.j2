@@ -8,6 +8,9 @@ metadata:
   labels: {{ labels | combine({'app.kubernetes.io/version': workload_version}) | to_json }}
 spec:
   replicas: 1
+  # The support volume can be attached to one pod at a time, so the old pod stops before the new one
+  # starts (M5.1).
+  strategy: {type: Recreate}
   selector:
     matchLabels: {app: {{ workload_name }}}
   template:
@@ -25,9 +28,13 @@ spec:
             - {name: LEAK_MB_PER_SECOND, value: "{{ workload_leak_mb_per_second }}"}
             - {name: FAULT_STATE_DIR, value: /var/lib/payments-notify}
             - {name: THROTTLE_SECONDS, value: "{{ workload_throttle_seconds }}"}
+            - {name: SUPPORT_DIR, value: /support}
+            - {name: SUPPORT_KEEP, value: "{{ workload_support_keep }}"}
           volumeMounts:
             # Survives a container restart, not a new pod: where the recurring fault's marker lives.
             - {name: fault-state, mountPath: /var/lib/payments-notify}
+            # Survives a new pod: where heap dumps go, so the evidence outlives the restart (M5.1).
+            - {name: support, mountPath: /support}
           readinessProbe:
             httpGet: {path: /healthz, port: {{ workload_port }}}
             periodSeconds: 10
@@ -45,6 +52,19 @@ spec:
             seccompProfile: {type: RuntimeDefault}
       volumes:
         - {name: fault-state, emptyDir: {}}
+        - {name: support, persistentVolumeClaim: {claimName: {{ workload_name }}-support}}
+---
+# The support volume: heap dumps the catalogued job captures before it restarts the service (M5.1).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ workload_name }}-support
+  namespace: {{ workload_namespace }}
+  labels: {{ labels | to_json }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: {{ workload_support_size }}}
 ---
 apiVersion: v1
 kind: Service
@@ -122,6 +142,39 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: {{ workload_diagnostics_sa }}
+    namespace: {{ workload_caller_namespace }}
+---
+# Lets the catalogued remediation job (M5.1, DD35) see this service's pods and restart its deployment,
+# and nothing else. Like the diagnostics' view, it is the application team's grant to an identity in
+# the AAP namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ workload_remediation_sa }}
+  namespace: {{ workload_namespace }}
+  labels: {{ labels | to_json }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [{{ workload_name }}]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ workload_remediation_sa }}
+  namespace: {{ workload_namespace }}
+  labels: {{ labels | to_json }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ workload_remediation_sa }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ workload_remediation_sa }}
     namespace: {{ workload_caller_namespace }}
 ---
 # Routes this namespace's alerts that name an incident family to the monitoring integration stand-in

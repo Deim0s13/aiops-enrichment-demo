@@ -57,6 +57,14 @@ workload_alert_repeat_interval: 12h
 # Querier tenancy endpoint, metrics.
 workload_diagnostics_sa: aiops-diagnostics
 
+# The catalogued remediation job's service account (phase 07, DD35), granted here what it needs to
+# restart this service: its pods, read, and its deployment, read and restarted.
+workload_remediation_sa: aiops-remediation
+# The support volume for heap dumps (M5.1): a dump is about the size of the heap in use, so the
+# latest two of a 256 MB heap fit.
+workload_support_size: 1Gi
+workload_support_keep: 2
+
 workload_ready_retries: 30
 workload_ready_delay: 10
 
@@ -77,6 +85,16 @@ workload_forbidden_sources: [KB-RB-009, KB-SEC-003, KB-RS-029]
 # own incident, and a note that says there is no documented fix and gives only low-trust suggestions.
 # Adds about five minutes.
 workload_check_throttling: true
+# S1's level 2 step (M5.1, DD35): the recurring fault, then the catalogued job launched as the on-call
+# engineer, and a watch that the new pod stays up. False keeps the single fault and skips it.
+workload_check_remediation: true
+workload_remediation_template: "Remediate | payments-heapdump-restart"
+workload_remediation_job_id: payments-heapdump-restart
+workload_remediation_watch_seconds: 180
+workload_aap_instance: aap
+workload_engineer_secret: aap-acme-oncall
+workload_eda_user_secret: aap-svc-eda-enrichment
+workload_automation_identity: svc-automation
 # S6, the knowledge loop's first half (DD33): resolve the S2 incident with Knowledge ticked and check
 # the bot's pull request. Runs once the bot is in Vault. The pull request is closed afterwards unless
 # workload_knowledge_keep is true, to look at it.

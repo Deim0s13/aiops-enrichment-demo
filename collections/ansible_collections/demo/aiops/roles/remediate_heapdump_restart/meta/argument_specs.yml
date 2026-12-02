@@ -1,0 +1,55 @@
+---
+argument_specs:
+  main:
+    short_description: Capture a heap dump from a service's pod to its support volume, then replace the pod
+    description:
+      - Checks that the incident is open, assigned to the on-call group and about a service the job is catalogued for,
+        and that the pod is one of that service's, before it acts. Anything else stops it with nothing changed.
+      - Asks the pod for a heap dump through the service's own support endpoint, so the job needs no right to run
+        commands in the pod. A dump that fails does not stop the restart, because recovery comes first, and the note says so.
+      - Restarts the service's deployment, waits for the new pod to be ready, and records what it did on the incident.
+      - Kubernetes credentials come from the job's credential (K8S_AUTH_*), and ServiceNow's from SN_HOST, SN_USERNAME and SN_PASSWORD.
+    options:
+      remediate_heapdump_restart_incident:
+        type: str
+        required: true
+        description: The incident number, from the survey.
+      remediate_heapdump_restart_pod:
+        type: str
+        required: true
+        description: The pod's name, from the survey.
+      remediate_heapdump_restart_job_id:
+        type: str
+        required: true
+        description: The catalogue ID, for the record.
+      remediate_heapdump_restart_services:
+        type: list
+        elements: str
+        required: true
+        description: The configuration items the job is catalogued for.
+      remediate_heapdump_restart_service_map:
+        type: dict
+        required: true
+        description: Where each configuration item runs (namespace, app, container).
+      remediate_heapdump_restart_assignment_group:
+        type: str
+        required: true
+        description: The on-call group the incident must be assigned to.
+      remediate_heapdump_restart_launched_by:
+        type: str
+        description: Who launched the job, for the record.
+      remediate_heapdump_restart_aap_job:
+        type: str
+        description: The AAP job's ID, for the record.
+      remediate_heapdump_restart_port:
+        type: int
+        description: The service's HTTP port.
+      remediate_heapdump_restart_dump_timeout:
+        type: int
+        description: Seconds to wait for the heap dump.
+      remediate_heapdump_restart_ready_retries:
+        type: int
+        description: How many times to check that the new pod is ready.
+      remediate_heapdump_restart_ready_delay:
+        type: int
+        description: Seconds between those checks.

@@ -1,9 +1,9 @@
 ---
 # Demo control, not part of the enrichment path: starts a payments-notify fault (DD01, DD25).
-#   single     the notification template cache grows until the container is OOMKilled once; it
-#              restarts clean.
-#   recurring  as single, but the fault resumes after every restart, until reset.yml replaces the pod
-#              or an engineer clears it.
+#   recurring  the notification template cache grows until the container is OOMKilled, and the fault
+#              resumes after every restart, until a new pod replaces it: scenario S1, where the engineer
+#              launches payments-heapdump-restart from the work note (DD35), or reset.yml does.
+#   single     the cache grows until the container is OOMKilled once; it restarts clean.
 #   throttling MessageHub refuses deliveries with HTTP 429 and confirmations queue (scenario S2). No
 #              runbook covers it. It lasts about 15 minutes, or until reset.yml or an engineer clears it.
 # Run reset.yml between scenarios, so one fault's restarts and log are not in the next one's evidence.
@@ -12,12 +12,12 @@
   hosts: localhost
   gather_facts: false
   vars:
-    fault_scenario: single
+    fault_scenario: recurring
   tasks:
     - name: Check the scenario
       ansible.builtin.assert:
-        that: fault_scenario in ['single', 'recurring', 'throttling']
-        fail_msg: "fault_scenario must be single, recurring or throttling, not {{ fault_scenario }}."
+        that: fault_scenario in ['recurring', 'single', 'throttling']
+        fail_msg: "fault_scenario must be recurring, single or throttling, not {{ fault_scenario }}."
         quiet: true
 
     - name: Start the fault
@@ -36,5 +36,6 @@
           {% else %}
           The {{ fault_scenario }} fault has started. payments-notify's heap grows for a few minutes, then the
           container is OOMKilled{{ ' and restarts clean' if fault_scenario == 'single'
-          else ', and the fault resumes after every restart until it is cleared' }}. The alerts raise the incident.
+          else ', and the fault resumes after every restart until a new pod replaces it: the work note recommends'
+               ~ ' payments-heapdump-restart, which the engineer launches' }}. The alerts raise the incident.
           {% endif %}

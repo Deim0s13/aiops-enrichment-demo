@@ -28,6 +28,9 @@ argument_specs:
         type: list
         elements: dict
         description: The jobs enrichment may recommend for this incident, each with id and description.
+      enrichment_call_launch:
+        type: dict
+        description: The AAP address of each catalogued job that is built, by its ID, for the note's launch link (DD35).
       enrichment_call_service_version:
         type: str
         description: The affected service's running version, from the diagnostics, such as 2.4.1.

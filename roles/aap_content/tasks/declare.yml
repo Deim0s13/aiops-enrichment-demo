@@ -101,7 +101,8 @@
         execution_environment: "{{ aap_content_ee_name }}"
         credentials: ["{{ aap_content_servicenow_credential }}", "{{ aap_content_enrichment_credential }}"]
         extra_vars:
-          enrichment_catalogue: "{{ aap_content_catalogue }}"
+          # With each built job's link (DD35, remediation_links.yml).
+          enrichment_catalogue: "{{ aap_content_catalogue_declared }}"
         ask_variables_on_launch: true
       - name: "{{ aap_content_templates.unavailable }}"
         description: "Failure branch: records that enrichment is unavailable; the incident stays with its team."
@@ -184,8 +185,9 @@
       # A demo control, not part of the enrichment path: the presenter starts the fault here.
       - name: "{{ aap_content_fault_template }}"
         description: >-
-          Starts a payments-notify fault. single: OOMKilled once, comes back clean. recurring: keeps coming back until cleared.
-          throttling: MessageHub refuses deliveries, a fault with no runbook (S2). Run reset.yml between scenarios.
+          Starts a payments-notify fault. recurring (S1): keeps coming back until the engineer launches the catalogued job
+          from the work note. single: OOMKilled once, comes back clean. throttling: MessageHub refuses deliveries, a fault
+          with no runbook (S2). Run reset.yml between scenarios.
         playbook: automation/demo/trigger_fault.yml
         organization: "{{ aap_content_organisation }}"
         project: "{{ aap_content_project_name }}"
@@ -200,12 +202,13 @@
           spec:
             - question_name: Scenario
               question_description: >-
-                single: OOMKilled once, comes back clean. recurring: keeps coming back until cleared. throttling: MessageHub
-                refuses deliveries for about 15 minutes, a fault with no runbook.
+                recurring (S1): keeps coming back until the engineer launches payments-heapdump-restart from the work note.
+                single: OOMKilled once, comes back clean. throttling: MessageHub refuses deliveries for about 15 minutes, a
+                fault with no runbook.
               variable: fault_scenario
               type: multiplechoice
-              choices: [single, recurring, throttling]
-              default: single
+              choices: [recurring, single, throttling]
+              default: recurring
               required: true
 
     # Failing to mark the incident pending or to write the note leads to the failure branch (design 5.5).
@@ -270,6 +273,15 @@
         is_superuser: false
         organizations: ["{{ aap_content_organisation }}"]
         update_secrets: "{{ aap_content_integration_password_new }}"
+      # DD35: the on-call engineer, who launches the catalogued jobs under their own authority.
+      - username: "{{ aap_content_engineer_user }}"
+        password: "{{ aap_content_engineer_password }}"
+        first_name: ACME
+        last_name: On-call engineer
+        email: oncall@acme-bank.example
+        is_superuser: false
+        organizations: ["{{ aap_content_organisation }}"]
+        update_secrets: "{{ aap_content_engineer_password_new }}"
 
     aap_content_cfg_controller_credentials:
       - name: "{{ aap_content_github_credential }}"
@@ -530,10 +542,66 @@
     aap_content_cfg_eda_credentials: >-
       {{ aap_content_cfg_eda_credentials + [{
            'name': aap_content_github_stream_credential,
-           'description': 'The secret GitHub signs the knowledge bot App\'s deliveries with (X-Hub-Signature-256).',
+           'description': 'The secret GitHub signs the knowledge bot App deliveries with (X-Hub-Signature-256).',
            'organization': aap_content_organisation,
            'credential_type': 'GitHub Event Stream',
            'inputs': {'auth_type': 'hmac', 'secret': aap_content_github_stream_hmac, 'hash_algorithm': 'sha256',
                       'http_header_key': 'X-Hub-Signature-256', 'signature_encoding': 'hex', 'signature_prefix': 'sha256='}}] }}
   when: aap_content_knowledge_enabled | bool
+  no_log: true
+
+# DD35: the catalogued remediation jobs (level 2). Each is launched by the on-call engineer, signed in as
+# themselves, with only the survey's two answers: no other variables are accepted at launch. It runs
+# in the cluster as aiops-remediation and records what it did on the incident as svc-automation. The
+# AI and EDA identities are given no role on it, so they cannot launch it.
+- name: Declare the catalogued remediation jobs
+  ansible.builtin.set_fact:
+    aap_content_cfg_controller_templates: >-
+      {{ aap_content_cfg_controller_templates + [{
+           'name': aap_content_remediation_templates[entry.id],
+           'description': 'Catalogued level 2 job, launched by an engineer: ' ~ entry.description | trim,
+           'playbook': aap_content_remediation_playbooks[entry.id],
+           'organization': aap_content_organisation,
+           'project': aap_content_project_name,
+           'inventory': aap_content_inventory_name,
+           'execution_environment': aap_content_ee_name,
+           'credentials': [aap_content_remediation_credential, aap_content_automation_servicenow_credential],
+           'extra_vars': {'remediation_job_id': entry.id, 'remediation_services': entry.services,
+                          'remediation_service_map': aap_content_service_map,
+                          'remediation_assignment_group': aap_content_integration_assignment_group},
+           'ask_variables_on_launch': false,
+           'allow_simultaneous': false,
+           'survey_enabled': true,
+           'survey_spec': {'name': entry.id, 'description': 'What the work note names',
+             'spec': [
+               {'question_name': 'Incident', 'question_description': 'The incident number, such as INC0010023',
+                'variable': 'remediation_incident', 'type': 'text', 'min': 10, 'max': 15, 'required': true},
+               {'question_name': 'Pod', 'question_description': 'The pod the work note names',
+                'variable': 'remediation_pod', 'type': 'text', 'min': 5, 'max': 63, 'required': true}]}}] }}
+    aap_content_cfg_controller_roles: >-
+      {{ aap_content_cfg_controller_roles + [{'user': aap_content_engineer_user,
+                                               'job_template': aap_content_remediation_templates[entry.id],
+                                               'role': 'execute'}] }}
+  loop: "{{ aap_content_catalogue | selectattr('id', 'in', aap_content_remediation_templates) | list }}"
+  loop_control:
+    loop_var: entry
+    label: "{{ entry.id }}"
+
+- name: Declare the remediation jobs' credentials
+  ansible.builtin.set_fact:
+    aap_content_cfg_controller_credentials: >-
+      {{ aap_content_cfg_controller_credentials + [{
+           'name': aap_content_remediation_credential,
+           'description': 'Time-limited token for aiops-remediation, which can only read the payments-notify pods and restart its deployment (DD35).',
+           'organization': aap_content_organisation,
+           'credential_type': 'OpenShift or Kubernetes API Bearer Token',
+           'inputs': {'host': aap_content_diagnostics_api, 'bearer_token': aap_content_remediation_token, 'verify_ssl': true,
+                      'ssl_ca_cert': aap_content_diag_ca}},
+         {
+           'name': aap_content_automation_servicenow_credential,
+           'description': 'The automation identity. Guard rules in ServiceNow limit it to adding work notes (DD35).',
+           'organization': aap_content_organisation,
+           'credential_type': aap_content_servicenow_credential_type,
+           'inputs': {'instance_url': aap_content_automation.instance_url, 'username': aap_content_automation.username,
+                      'password': aap_content_automation.password}}] }}
   no_log: true

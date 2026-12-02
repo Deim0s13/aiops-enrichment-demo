@@ -22,9 +22,15 @@
 //              THROTTLE_SECONDS MessageHub accepts deliveries again and the backlog drains. There is
 //              deliberately no runbook for this fault.
 //
+// Support (M5.1, DD35): POST /admin/heapdump writes a heap dump of the running JVM to the support
+// volume, which outlives the pod, and keeps the latest SUPPORT_KEEP dumps; POST /admin/support/clear
+// removes them (reset.yml). The catalogued job payments-heapdump-restart calls the first, so it needs
+// no right to run commands inside the pod, the way many Java services expose this through an actuator.
+//
 // No dependencies: the JDK's own HTTP server and management beans. Plain HTTP on port 8080, reachable
 // only from the namespaces the network policy allows (phase 08).
 
+import com.sun.management.HotSpotDiagnosticMXBean;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -47,6 +53,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Stream;
 
 public class PaymentsNotify {
 
@@ -71,11 +78,16 @@ public class PaymentsNotify {
     private static final AtomicLong DELIVERED = new AtomicLong();
     private static volatile ScheduledFuture<?> throttling;
 
+    // The support volume (M5.1): heap dumps written for the catalogued job, the latest few kept.
+    private static final Path SUPPORT = Path.of(env("SUPPORT_DIR", "/support"));
+    private static final int SUPPORT_KEEP = Integer.parseInt(env("SUPPORT_KEEP", "2"));
+
     public static void main(String[] args) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(8080), 0);
         server.createContext("/healthz", exchange -> respond(exchange, 200, "text/plain", "ok\n"));
         server.createContext("/metrics", exchange -> respond(exchange, 200, "text/plain; version=0.0.4", metrics()));
         server.createContext("/fault", PaymentsNotify::fault);
+        server.createContext("/admin", PaymentsNotify::admin);
         server.setExecutor(Executors.newFixedThreadPool(4));
         server.start();
         log("INFO", "payments-notify started; max heap " + MEMORY.getHeapMemoryUsage().getMax() / MB + " MB");
@@ -124,6 +136,57 @@ public class PaymentsNotify {
         } else {
             respond(exchange, 400, "text/plain",
                     "use POST /fault?scenario=single, ?scenario=recurring, ?scenario=throttling, ?scenario=planted or /fault/clear\n");
+        }
+    }
+
+    private static synchronized void admin(HttpExchange exchange) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            respond(exchange, 405, "text/plain", "POST only\n");
+            return;
+        }
+        String path = exchange.getRequestURI().getPath();
+        try {
+            if (path.equals("/admin/heapdump")) {
+                Files.createDirectories(SUPPORT);
+                MemoryUsage heap = MEMORY.getHeapMemoryUsage();
+                String name = "heapdump-" + env("HOSTNAME", "payments-notify") + "-"
+                        + Instant.now().toString().replaceAll("[:.]", "-") + ".hprof";
+                Path file = SUPPORT.resolve(name);
+                log("INFO", "writing a heap dump to " + file + " (heap " + heap.getUsed() * 100 / heap.getMax() + "% used)");
+                ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class).dumpHeap(file.toString(), true);
+                long bytes = Files.size(file);
+                List<Path> dumps = dumps();
+                for (Path old : dumps.subList(Math.min(SUPPORT_KEEP, dumps.size()), dumps.size())) {
+                    Files.deleteIfExists(old);
+                }
+                log("INFO", "heap dump written: " + name + ", " + bytes / MB + " MB; the latest " + SUPPORT_KEEP + " are kept");
+                respond(exchange, 200, "application/json", "{\"file\": \"" + name + "\", \"bytes\": " + bytes
+                        + ", \"heap_used_percent\": " + heap.getUsed() * 100 / heap.getMax() + ", \"kept\": "
+                        + Math.min(SUPPORT_KEEP, dumps.size()) + "}\n");
+            } else if (path.equals("/admin/support/clear")) {
+                List<Path> dumps = Files.isDirectory(SUPPORT) ? dumps() : List.of();
+                for (Path old : dumps) {
+                    Files.deleteIfExists(old);
+                }
+                log("INFO", "support volume cleared: " + dumps.size() + " heap dump(s) removed");
+                respond(exchange, 200, "application/json", "{\"removed\": " + dumps.size() + "}\n");
+            } else {
+                respond(exchange, 404, "text/plain", "use POST /admin/heapdump or /admin/support/clear\n");
+            }
+        } catch (IOException | RuntimeException error) {
+            log("ERROR", "support request " + path + " failed: " + error);
+            respond(exchange, 500, "application/json", "{\"error\": \""
+                    + String.valueOf(error.getMessage()).replace("\\", "/").replace("\"", "'") + "\"}\n");
+        }
+    }
+
+    // The heap dumps on the support volume, newest first.
+    private static List<Path> dumps() throws IOException {
+        try (Stream<Path> files = Files.list(SUPPORT)) {
+            return files.filter(f -> f.getFileName().toString().matches("heapdump-.*\\.hprof"))
+                    .sorted((a, b) -> b.toFile().lastModified() == a.toFile().lastModified() ? b.compareTo(a)
+                            : Long.compare(b.toFile().lastModified(), a.toFile().lastModified()))
+                    .toList();
         }
     }
 

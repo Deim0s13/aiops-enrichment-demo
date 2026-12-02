@@ -14,7 +14,7 @@
         current.setAbortAction(true);
         return;
     }
-    var allowed = {{ servicenow_enrichment_writer_fields | to_json }};
+    var allowed = {{ servicenow_guard.allowed_fields | default(servicenow_enrichment_writer_fields) | to_json }};
     var denied = [];
     var elements = current.getElements();
     var size = elements.size ? elements.size() : elements.length;

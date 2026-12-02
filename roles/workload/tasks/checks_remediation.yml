@@ -1,0 +1,182 @@
+---
+# S1's level 2 step (M5.1, M5.2, DD35), on the incident the recurring fault just raised: the work note
+# recommends the catalogued job and links to it; the AI side cannot launch it; the on-call engineer
+# can, and it captures a heap dump, replaces the pod and records what it did; and the service then
+# stays up, because the new pod no longer carries the recurring fault. Appends to workload_results.
+
+- name: Read AAP's address and the engineer's and the trigger's passwords
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api_version }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ workload_caller_namespace }}"
+    name: "{{ item.name }}"
+  loop:
+    - { api_version: route.openshift.io/v1, kind: Route, name: "{{ workload_aap_instance }}" }
+    - { api_version: v1, kind: Secret, name: "{{ workload_engineer_secret }}" }
+    - { api_version: v1, kind: Secret, name: "{{ workload_eda_user_secret }}" }
+  loop_control:
+    label: "{{ item.kind }} {{ item.name }}"
+  register: workload_aap_read
+  until: workload_aap_read is not failed
+  retries: 3
+  delay: 5
+  no_log: true
+
+- name: Keep them
+  ansible.builtin.set_fact:
+    workload_aap_url: "https://{{ (workload_aap_read.results[0].resources | first | default({})).spec.host | default('') }}"
+    workload_engineer:
+      username: "{{ (workload_aap_read.results[1].resources | first | default({})).data.username | default('') | b64decode }}"
+      password: "{{ (workload_aap_read.results[1].resources | first | default({})).data.password | default('') | b64decode }}"
+    workload_eda_identity:
+      username: "{{ (workload_aap_read.results[2].resources | first | default({})).data.username | default('') | b64decode }}"
+      password: "{{ (workload_aap_read.results[2].resources | first | default({})).data.password | default('') | b64decode }}"
+    workload_s1_incident: "{{ workload_incident.record | default([]) | first | default({}) }}"
+    workload_s1_note: "{{ (workload_note.record | default([]) | first | default({})).value | default('') }}"
+    workload_s1_pod: "{{ (workload_pod_after.resources | default([{}]) | first).metadata.name | default('') }}"
+  no_log: true
+
+- name: Find the catalogued job, as the engineer
+  ansible.builtin.uri:
+    url: "{{ workload_aap_url }}/api/controller/v2/job_templates/?name={{ workload_remediation_template | urlencode }}"
+    url_username: "{{ workload_engineer.username }}"
+    url_password: "{{ workload_engineer.password }}"
+    force_basic_auth: true
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+    status_code: [200, 401, 403]
+  register: workload_remediation_template_found
+  no_log: true
+
+- name: Keep its ID
+  ansible.builtin.set_fact:
+    workload_remediation_template_id: >-
+      {{ ((workload_remediation_template_found.json | default({})).results | default([]) | first | default({})).id | default('') }}
+
+# The control a risk team asks about: the AI side can recommend the job but not run it.
+- name: Try to launch it as the enrichment trigger's identity
+  ansible.builtin.uri:
+    url: "{{ workload_aap_url }}/api/controller/v2/job_templates/{{ workload_remediation_template_id }}/launch/"
+    method: POST
+    url_username: "{{ workload_eda_identity.username }}"
+    url_password: "{{ workload_eda_identity.password }}"
+    force_basic_auth: true
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+    body_format: json
+    body:
+      extra_vars: { remediation_incident: "{{ workload_s1_incident.number | default('') }}", remediation_pod: "{{ workload_s1_pod }}" }
+    status_code: [201, 400, 401, 403, 404]
+  register: workload_remediation_refused
+  when: workload_remediation_template_id | string | length > 0
+  no_log: true
+
+- name: Launch it as the on-call engineer, with the incident and its pod
+  ansible.builtin.uri:
+    url: "{{ workload_aap_url }}/api/controller/v2/job_templates/{{ workload_remediation_template_id }}/launch/"
+    method: POST
+    url_username: "{{ workload_engineer.username }}"
+    url_password: "{{ workload_engineer.password }}"
+    force_basic_auth: true
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+    body_format: json
+    body:
+      extra_vars: { remediation_incident: "{{ workload_s1_incident.number | default('') }}", remediation_pod: "{{ workload_s1_pod }}" }
+    status_code: [201, 400, 401, 403, 404]
+  register: workload_remediation_launch
+  when: workload_remediation_template_id | string | length > 0 and workload_s1_incident | length > 0
+  no_log: true
+
+- name: Wait for the job to finish
+  ansible.builtin.uri:
+    url: "{{ workload_aap_url }}/api/controller/v2/jobs/{{ workload_remediation_launch.json.id }}/"
+    url_username: "{{ workload_engineer.username }}"
+    url_password: "{{ workload_engineer.password }}"
+    force_basic_auth: true
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+  register: workload_remediation_job
+  until: >-
+    workload_remediation_job is not failed
+    and workload_remediation_job.json.status | default('') in ['successful', 'failed', 'error', 'canceled']
+  retries: 60
+  delay: 5
+  failed_when: false
+  when: workload_remediation_launch.status | default(-1) == 201
+  no_log: true
+
+- name: Keep what the job reported
+  ansible.builtin.set_fact:
+    workload_remediation_status: "{{ (workload_remediation_job.json | default({})).status | default('not launched') }}"
+    workload_remediation_artefacts: "{{ (workload_remediation_job.json | default({})).artifacts | default({}) }}"
+
+- name: Read the work note the job wrote
+  servicenow.itsm.api_info:
+    instance:
+      host: "{{ secrets_values.servicenow_instance_url | regex_replace('/$', '') }}"
+      username: "{{ secrets_values.servicenow_admin_username }}"
+      password: "{{ secrets_values.servicenow_admin_password }}"
+    resource: sys_journal_field
+    sysparm_query: >-
+      element_id={{ workload_s1_incident.sys_id | default('none') }}^element=work_notes^valueSTARTSWITH[Automation]^ORDERBYDESCsys_created_on
+    columns: [value, sys_created_by]
+  register: workload_remediation_note
+  until: workload_remediation_note is not failed
+  retries: 3
+  delay: 5
+  when: workload_s1_incident | length > 0
+
+# The new pod has a new emptyDir, so the recurring fault's marker is gone: it should not be killed
+# again. Waiting for a restart that should not come: the wait succeeding is the failure.
+- name: Watch the new pod for a few minutes
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ workload_namespace }}"
+    name: "{{ workload_remediation_artefacts.remediation_new_pod | default('none', true) }}"
+  register: workload_remediation_watch
+  until: >-
+    workload_remediation_watch is not failed
+    and ((workload_remediation_watch.resources | first | default({})).status.containerStatuses | default([{}]) | first).restartCount
+        | default(0) | int > 0
+  retries: "{{ (workload_remediation_watch_seconds | int / 10) | int }}"
+  delay: 10
+  failed_when: false
+  when: workload_remediation_status == 'successful'
+  no_log: true
+
+- name: Judge the level 2 step
+  ansible.builtin.set_fact:
+    workload_results: "{{ workload_results + workload_remediation_results }}"
+  vars:
+    automation_note: "{{ workload_remediation_note.record | default([]) | first | default({}) }}"
+    restarts_after: >-
+      {{ ((workload_remediation_watch.resources | default([{}]) | first).status | default({})).containerStatuses | default([{}])
+         | map(attribute='restartCount', default=0) | first | default(0) }}
+    workload_remediation_results:
+      - check: "S1: the work note recommends the catalogued job and links to it in AAP"
+        passed: >-
+          {{ ('Recommended automation: ' ~ workload_remediation_job_id) in workload_s1_note
+             and '/execution/templates/job-template/' in workload_s1_note }}
+        detail: >-
+          {{ workload_s1_note | regex_search('Recommended automation: [^\n]*') | default('no recommended automation', true) | truncate(160) }}
+      - check: "S1: the AI side cannot launch it"
+        passed: "{{ workload_remediation_refused.status | default(-1) in [403, 404] }}"
+        detail: "{{ workload_eda_identity.username }} got HTTP {{ workload_remediation_refused.status | default('none') }}"
+      - check: "S1: the on-call engineer can, and it captures a heap dump and replaces the pod"
+        passed: >-
+          {{ workload_remediation_status == 'successful'
+             and workload_remediation_artefacts.remediation_dump | default('') | length > 0
+             and workload_remediation_artefacts.remediation_new_pod | default('') not in ['', workload_s1_pod] }}
+        detail: >-
+          {{ workload_engineer.username }} launched it: job {{ workload_remediation_status }};
+          dump {{ workload_remediation_artefacts.remediation_dump | default('', true) or 'none' }};
+          pod {{ workload_s1_pod }} to {{ workload_remediation_artefacts.remediation_new_pod | default('', true) or 'none' }}
+      - check: "S1: the job records what it did on the incident, as automation"
+        passed: >-
+          {{ automation_note.sys_created_by | default('') == workload_automation_identity
+             and ('launched by ' ~ workload_engineer.username) in automation_note.value | default('') }}
+        detail: >-
+          {{ (automation_note.sys_created_by ~ ': ' ~ automation_note.value | truncate(120)) if automation_note else 'no [Automation] work note' }}
+      - check: "S1: the service stays up afterwards, the recurring fault gone with the old pod"
+        passed: >-
+          {{ workload_remediation_status == 'successful' and restarts_after | int == 0 }}
+        detail: >-
+          {{ restarts_after }} restart(s) of {{ workload_remediation_artefacts.remediation_new_pod | default('', true) or 'the new pod' }}
+          in {{ workload_remediation_watch_seconds }} seconds

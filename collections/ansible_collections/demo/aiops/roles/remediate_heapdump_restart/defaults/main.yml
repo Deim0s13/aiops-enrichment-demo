@@ -1,0 +1,9 @@
+---
+# The catalogued job payments-heapdump-restart (M5.1, DD35): capture a heap dump from one pod of the
+# service to its support volume, then replace the pod. Launched by an engineer from the work note's
+# link; the job checks the incident and the pod before it acts, and records what it did as a work note.
+remediate_heapdump_restart_port: 8080
+# A dump is about the size of the heap in use, written to a network volume.
+remediate_heapdump_restart_dump_timeout: 180
+remediate_heapdump_restart_ready_retries: 36
+remediate_heapdump_restart_ready_delay: 5

@@ -33,6 +33,16 @@
   ansible.builtin.include_tasks: refresh_account.yml
   when: aap_content_knowledge_enabled | bool
 
+- name: Create the remediation service account and its time-limited token (DD35)
+  ansible.builtin.include_tasks: remediation_account.yml
+
+- name: Find the catalogued jobs already built, for the work note's links (DD35)
+  ansible.builtin.include_tasks: remediation_links.yml
+
+- name: Keep the catalogue the note job is declared with
+  ansible.builtin.set_fact:
+    aap_content_catalogue_declared: "{{ aap_content_catalogue_linked }}"
+
 - name: Declare the content
   ansible.builtin.include_tasks: declare.yml
 
@@ -104,6 +114,36 @@
     gateway_users_secure_logging: true
     controller_configuration_credentials_secure_logging: true
     eda_configuration_credentials_secure_logging: true
+
+# On a first build the catalogued jobs did not exist when the note job was declared, so it was given
+# no links. Now that they exist, it gets them; on later builds this finds nothing to change.
+- name: Find the catalogued jobs now built (DD35)
+  ansible.builtin.include_tasks: remediation_links.yml
+
+- name: Give the work note job the catalogued jobs' links
+  when: aap_content_catalogue_linked != aap_content_catalogue_declared
+  block:
+    - name: Find the work note job
+      ansible.builtin.uri:
+        url: "{{ aap_content_url }}/api/controller/v2/job_templates/?name={{ aap_content_templates.note | urlencode }}"
+        url_username: admin
+        url_password: "{{ aap_content_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ aap_content_validate_certs }}"
+      register: aap_content_note_template
+
+    - name: Update its catalogue
+      ansible.builtin.uri:
+        url: "{{ aap_content_url }}/api/controller/v2/job_templates/{{ aap_content_note_template.json.results[0].id }}/"
+        method: PATCH
+        url_username: admin
+        url_password: "{{ aap_content_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ aap_content_validate_certs }}"
+        body_format: json
+        body:
+          extra_vars: "{{ {'enrichment_catalogue': aap_content_catalogue_linked} | to_json }}"
+      changed_when: true
 
 - name: Wait for the project to sync and the rulebook activation to run
   ansible.builtin.include_tasks: ready.yml

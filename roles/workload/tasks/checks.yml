@@ -1,8 +1,10 @@
 ---
-# The single memory scenario (S1), end to end: trigger it from the AAP namespace, as the AAP job does,
-# wait for the OOM kill and the recovery, confirm through the metrics API that the heap peak was
-# recorded and both alerts fired, then confirm in ServiceNow that the integration stand-in raised or
-# added to the problem's incident and the AI trigger enriched it (DD19). Takes about five minutes.
+# The memory scenario (S1), end to end: trigger it from the AAP namespace, as the AAP job does, wait
+# for the OOM kill and the restart, confirm through the metrics API that the heap peak was recorded
+# and both alerts fired, then confirm in ServiceNow that the integration stand-in raised or added to
+# the problem's incident and the AI trigger enriched it (DD19). Takes about five minutes. With
+# workload_check_remediation (the default), the fault is the recurring one, and the level 2 step
+# follows (checks_remediation.yml, DD35): about five minutes more.
 # Then the throttling scenario (S2, checks_throttling.yml), unless workload_check_throttling is false.
 
 # Enrichment runs once, when an incident is raised. An incident still open from an earlier fault would
@@ -57,7 +59,7 @@
       {{ (workload_pod_before.resources | first).status.containerStatuses | map(attribute='restartCount') | first | default(0) }}
     workload_check_job: "payments-notify-check-{{ now(utc=true, fmt='%Y%m%d%H%M%S') }}"
 
-- name: Trigger the single fault from the AAP namespace
+- name: Trigger the memory fault from the AAP namespace
   kubernetes.core.k8s:
     state: present
     definition:
@@ -84,6 +86,8 @@
                   runAsNonRoot: true
                   capabilities: { drop: [ALL] }
                   seccompProfile: { type: RuntimeDefault }
+  vars:
+    workload_trigger_path: "/fault?scenario={{ 'recurring' if workload_check_remediation | bool else 'single' }}"
 
 - name: Wait for the trigger Job to finish
   kubernetes.core.k8s_info:
@@ -277,7 +281,7 @@
         detail: >-
           PaymentsNotifyHeapHigh {{ 'fired' if workload_observed.heap_alert | float == 1.0 else 'not seen' }},
           PaymentsNotifyOOMKilled {{ 'fired' if workload_observed.oom_alert | float == 1.0 else 'not seen' }}
-      - check: the service comes back clean after the single scenario
+      - check: the service restarts after the kill
         passed: "{{ workload_ready_again }}"
         detail: "{{ 'ready' if workload_ready_again else 'not ready' }}"
       - check: the alerts reach ServiceNow through the integration stand-in, as one incident for the problem
@@ -324,6 +328,10 @@
     fix: >-
       {{ note.split('Next steps (documented fix')[1].split('Suggestions from the model')[0].split('Recommended automation')[0]
          if 'Next steps (documented fix' in note else '' }}
+
+- name: Prove S1's level 2 step, the catalogued job launched by the engineer (DD35)
+  ansible.builtin.include_tasks: checks_remediation.yml
+  when: workload_check_remediation | bool
 
 - name: Prove the throttling scenario too (S2)
   ansible.builtin.include_tasks: checks_throttling.yml

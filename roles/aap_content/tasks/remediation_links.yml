@@ -1,0 +1,42 @@
+---
+# DD35: the catalogue the work note job is given, with the address of each catalogued job that is built
+# in AAP, so the note can link to it. Run before the content is declared, when a first build finds no
+# jobs yet, and again after it is applied (main.yml), which then gives the note job the links.
+# Sets aap_content_catalogue_linked.
+
+- name: Find the catalogued jobs in AAP
+  ansible.builtin.uri:
+    url: "{{ aap_content_url }}/api/controller/v2/job_templates/?name={{ item.value | urlencode }}"
+    url_username: admin
+    url_password: "{{ aap_content_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ aap_content_validate_certs }}"
+    status_code: [200, 401, 403, 404]
+  loop: "{{ aap_content_remediation_templates | dict2items }}"
+  loop_control:
+    label: "{{ item.value }}"
+  register: aap_content_remediation_found
+  until: aap_content_remediation_found is not failed
+  retries: 3
+  delay: 5
+
+- name: Add each built job's address to its catalogue entry
+  ansible.builtin.set_fact:
+    aap_content_catalogue_linked: "{{ aap_content_catalogue_linked_json | from_json }}"
+  vars:
+    aap_content_catalogue_linked_json: >-
+      {%- set ids = namespace(map={}) -%}
+      {%- for r in aap_content_remediation_found.results -%}
+      {%- set found = ((r.json | default({})).results | default([]) | first | default({})).id | default('') | string -%}
+      {%- if found | length > 0 -%}{%- set ids.map = ids.map | combine({r.item.key: found}) -%}{%- endif -%}
+      {%- endfor -%}
+      {%- set ns = namespace(out=[]) -%}
+      {%- for entry in aap_content_catalogue -%}
+      {%- if entry.id in ids.map -%}
+      {%- set ns.out = ns.out + [entry | combine({'job_template': aap_content_remediation_templates[entry.id],
+            'launch_url': aap_content_url ~ '/execution/templates/job-template/' ~ ids.map[entry.id] ~ '/details'})] -%}
+      {%- else -%}
+      {%- set ns.out = ns.out + [entry] -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ ns.out | to_json }}

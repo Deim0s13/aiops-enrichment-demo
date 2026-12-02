@@ -61,6 +61,9 @@ servicenow_roles:
     description: ACME Bank monitoring integration stand-in. Creates incidents; cannot write AI enrichment fields.
   - name: acme_ai_enrichment
     description: ACME Bank AI enrichment writer. Writes work notes and AI enrichment fields only.
+  - name: acme_automation
+    description: >-
+      ACME Bank automation. Records what a catalogued job an engineer launched did, as work notes only.
 
 # Web service only accounts: they cannot sign in to the ServiceNow interface.
 servicenow_identities:
@@ -72,6 +75,11 @@ servicenow_identities:
     first_name: AI
     last_name: Enrichment
     role: acme_ai_enrichment
+  # DD35: the catalogued jobs' record of what they did, kept apart from what the AI wrote.
+  - user_name: svc-automation
+    first_name: ACME
+    last_name: Automation
+    role: acme_automation
 
 # Built-in roles every identity also holds. itil gives access to the incident table; the guards
 # narrow it.
@@ -92,6 +100,13 @@ servicenow_guards:
     description: >-
       The monitoring integration stand-in can create incidents but cannot set or change the AI
       enrichment fields. Managed by the aiops-enrichment-demo build (phase 04).
+  - name: "ACME guard: automation"
+    template: guard_enrichment_writer.js.j2
+    role: acme_automation
+    allowed_fields: [work_notes]
+    description: >-
+      Automation cannot create incidents, and may only add work notes recording what a catalogued
+      job did. Managed by the aiops-enrichment-demo build (phase 04, DD35).
 servicenow_guard_order: "10"
 # What the enrichment writer may change.
 servicenow_enrichment_writer_fields: [work_notes, u_ai_enrichment_state, u_ai_enrichment_rev]

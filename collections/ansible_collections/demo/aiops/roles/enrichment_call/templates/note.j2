@@ -55,6 +55,14 @@ Suggestions from the model (LOW TRUST: not from approved knowledge or documentat
 {% endif %}
 {% if a.recommended_job %}
 Recommended automation: {{ a.recommended_job.job_id }}: {{ a.recommended_job.reason | default('') }}{{ (' (inputs: ' ~ (a.recommended_job.inputs | dict2items | map(attribute='key') | zip(a.recommended_job.inputs | dict2items | map(attribute='value')) | map('join', '=') | join(', ')) ~ ')') if a.recommended_job.inputs | default({}) else '' }}
+{# DD35: a catalogued job built in AAP gets its link; an engineer launches it under their own authority. #}
+{% set launch = enrichment_call_launch[a.recommended_job.job_id] | default('') %}
+{% set pod = (a.recommended_job.inputs | default({})).pod | default((a.recommended_job.inputs | default({})).pod_name | default('')) %}
+{% if launch %}
+  To launch it, sign in to AAP as yourself, open {{ launch }} and give incident {{ enrichment_call_incident.number }} and {{ ('pod ' ~ pod) if pod else 'the pod named in the evidence' }}. The job checks both before it acts, and records what it did here.
+{% else %}
+  This job is not available in AAP: follow the documented fix by hand.
+{% endif %}
 {% else %}
 Recommended automation: none
 {% endif %}

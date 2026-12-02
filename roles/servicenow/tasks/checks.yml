@@ -80,6 +80,25 @@
       body:
         work_notes: "[{{ servicenow_check_run }}] Work note written by svc-ai-enrichment."
         u_ai_enrichment_state: pending
+    # DD35: automation records what a job did, and nothing else.
+    - id: automation_creates
+      as: svc-automation
+      patch: false
+      body:
+        short_description: "{{ servicenow_check_run }}: created by svc-automation"
+        impact: "3"
+        urgency: "3"
+        category: inquiry
+    - id: automation_sets_state
+      as: svc-automation
+      patch: true
+      body:
+        u_ai_enrichment_state: unavailable
+    - id: automation_notes
+      as: svc-automation
+      patch: true
+      body:
+        work_notes: "[{{ servicenow_check_run }}] Work note written by svc-automation."
   loop_control:
     loop_var: servicenow_attempt
     label: "{{ servicenow_attempt.id }}"
@@ -153,8 +172,19 @@
          'detail': 'HTTP ' ~ resp.writer_reassigns.status ~ ' ' ~ resp.writer_reassigns.error},
         {'check': 'svc-ai-enrichment can write a work note and the enrichment state',
          'passed': inc | length > 0 and inc.u_ai_enrichment_state | default('') == 'pending'
-                   and servicenow_check_notes.record | length > 0,
-         'detail': 'HTTP ' ~ resp.writer_enriches.status ~ ' ' ~ resp.writer_enriches.error}
+                   and servicenow_check_notes.record | map(attribute='value') | select('search', 'by svc-ai-enrichment')
+                       | list | length > 0,
+         'detail': 'HTTP ' ~ resp.writer_enriches.status ~ ' ' ~ resp.writer_enriches.error},
+        {'check': 'svc-automation cannot create an incident',
+         'passed': (servicenow_check_run ~ ': created by svc-automation') not in servicenow_found_by_text,
+         'detail': 'HTTP ' ~ resp.automation_creates.status ~ ' ' ~ resp.automation_creates.error},
+        {'check': 'svc-automation cannot change the enrichment state',
+         'passed': inc | length > 0 and inc.u_ai_enrichment_state | default('') == 'pending',
+         'detail': 'HTTP ' ~ resp.automation_sets_state.status ~ ' ' ~ resp.automation_sets_state.error},
+        {'check': 'svc-automation can write a work note',
+         'passed': servicenow_check_notes.record | map(attribute='value') | select('search', 'by svc-automation')
+                   | list | length > 0,
+         'detail': 'HTTP ' ~ resp.automation_notes.status ~ ' ' ~ resp.automation_notes.error}
       ] -%}
       {{ out | to_json }}
 

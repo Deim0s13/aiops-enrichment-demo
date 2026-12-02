@@ -22,6 +22,8 @@
     - { api_version: v1, kind: Secret, name: "{{ aap_content_integration_eda_user_secret }}" }
     - { api_version: v1, kind: Secret, name: "{{ aap_content_alert_stream_secret }}" }
     - { api_version: v1, kind: Secret, name: "{{ aap_content_github_stream_secret }}" }
+    - { api_version: v1, kind: Secret, name: "{{ aap_content_automation_servicenow_secret }}" }
+    - { api_version: v1, kind: Secret, name: "{{ aap_content_engineer_user_secret }}" }
   loop_control:
     label: "{{ item.kind }} {{ item.name }}"
   register: aap_content_read
@@ -34,7 +36,7 @@
   ansible.builtin.set_fact:
     aap_content_found: >-
       {{ dict(['route', 'admin', 'stream', 'servicenow', 'eda_user', 'event_stream', 'enrichment', 'service_ca',
-          'monitoring', 'integration_user', 'alert_stream', 'github_stream']
+          'monitoring', 'integration_user', 'alert_stream', 'github_stream', 'automation', 'engineer_user']
          | zip(aap_content_read.results | map(attribute='resources') | map('first') | map('default', {}, true))) }}
   no_log: true
 
@@ -48,6 +50,7 @@
       - aap_content_found.enrichment | length > 0
       - aap_content_found.service_ca | length > 0
       - aap_content_found.monitoring | length > 0
+      - aap_content_found.automation | length > 0
     fail_msg: >-
       Missing:
       {{ ([] + (['the AAP route (run phase 03)'] if not aap_content_found.route else [])
@@ -56,7 +59,8 @@
          + (['the svc-ai-enrichment Secret (run phase 04)'] if not aap_content_found.servicenow else [])
          + (['the enrichment service token (run phase 06)'] if not aap_content_found.enrichment else [])
          + (['the service CA bundle ConfigMap'] if not aap_content_found.service_ca else [])
-         + (['the svc-monitoring Secret (run phase 04)'] if not aap_content_found.monitoring else [])) | join('; ') }}.
+         + (['the svc-monitoring Secret (run phase 04)'] if not aap_content_found.monitoring else [])
+         + (['the svc-automation Secret (run phase 04)'] if not aap_content_found.automation else [])) | join('; ') }}.
     quiet: true
 
 - name: Work out the addresses and the identities' credentials
@@ -73,6 +77,13 @@
       {{ dict(aap_content_found.servicenow.data.keys() | zip(aap_content_found.servicenow.data.values() | map('b64decode'))) }}
     aap_content_monitoring: >-
       {{ dict(aap_content_found.monitoring.data.keys() | zip(aap_content_found.monitoring.data.values() | map('b64decode'))) }}
+    aap_content_automation: >-
+      {{ dict(aap_content_found.automation.data.keys() | zip(aap_content_found.automation.data.values() | map('b64decode'))) }}
+    # DD35: the on-call engineer's AAP account, who launches the catalogued jobs.
+    aap_content_engineer_password_new: "{{ aap_content_found.engineer_user | length == 0 }}"
+    aap_content_engineer_password: >-
+      {{ (aap_content_found.engineer_user.data.password | b64decode) if aap_content_found.engineer_user
+         else lookup('ansible.builtin.password', '/dev/null', length=aap_content_secret_length, chars=['ascii_letters', 'digits']) }}
     # Reuse the generated secrets if the cluster has them; otherwise make new ones.
     aap_content_eda_password_new: "{{ aap_content_found.eda_user | length == 0 }}"
     aap_content_eda_password: >-
@@ -179,6 +190,12 @@
       new: "{{ aap_content_github_stream_secret_new }}"
       data:
         secret: "{{ aap_content_github_stream_hmac }}"
+    - name: "{{ aap_content_engineer_user_secret }}"
+      component: aap-identity
+      new: "{{ aap_content_engineer_password_new }}"
+      data:
+        username: "{{ aap_content_engineer_user }}"
+        password: "{{ aap_content_engineer_password }}"
   loop_control:
     label: "{{ item.name }}"
   when: item.new | bool
