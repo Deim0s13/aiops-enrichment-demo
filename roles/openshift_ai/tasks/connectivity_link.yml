@@ -49,14 +49,81 @@
   delay: "{{ openshift_ai_kuadrant_ready_delay }}"
   failed_when: false
 
+# On a new cluster, OLM can start the Kuadrant operator before the Limitador or Authorino operator it
+# depends on is installed. Kuadrant then reports the dependency as missing until its pod restarts,
+# even after the dependency arrives. Once the dependencies are installed, restart it, and wait again.
+- name: Restart the Kuadrant operator if it started before its dependencies
+  when: >-
+    (openshift_ai_kuadrant.resources | first | default({})).status.conditions | default([])
+    | map(attribute='message', default='') | select('search', 'restart Kuadrant Operator pod') | list | length > 0
+  block:
+    - name: Wait for the Limitador and Authorino operators to be installed
+      kubernetes.core.k8s_info:
+        api_version: operators.coreos.com/v1alpha1
+        kind: ClusterServiceVersion
+        namespace: "{{ olm_operator_namespace | default('openshift-operators') }}"
+      register: openshift_ai_kuadrant_dependencies
+      until: >-
+        openshift_ai_kuadrant_dependencies is not failed
+        and ['limitador-operator', 'authorino-operator'] | difference(openshift_ai_kuadrant_dependencies.resources
+            | selectattr('status.phase', 'defined') | selectattr('status.phase', 'equalto', 'Succeeded')
+            | map(attribute='metadata.name') | map('regex_replace', '[.]v.*$', '') | list) | length == 0
+      retries: 30
+      delay: 10
+
+    - name: Find the Kuadrant operator
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        namespace: "{{ olm_operator_namespace | default('openshift-operators') }}"
+      register: openshift_ai_kuadrant_deployments
+      until: openshift_ai_kuadrant_deployments is not failed
+      retries: 3
+      delay: 5
+
+    - name: Restart its pod
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Pod
+        namespace: "{{ olm_operator_namespace | default('openshift-operators') }}"
+        label_selectors: >-
+          {{ (openshift_ai_kuadrant_deployments.resources | selectattr('metadata.name', 'match', '^kuadrant-operator')
+              | first).spec.selector.matchLabels.items() | map('join', '=') | list }}
+
+    # The restarted operator reconciles Authorino and Limitador before it reports again, which took
+    # longer than the first wait on a new cluster, so this wait is twice as long.
+    - name: Wait for Kuadrant to be ready after the restart
+      kubernetes.core.k8s_info:
+        api_version: "{{ openshift_ai_kuadrant_api_version }}"
+        kind: Kuadrant
+        namespace: "{{ openshift_ai_kuadrant_namespace }}"
+        name: kuadrant
+      # Registered under its own name: a skipped task that registers still overwrites the variable.
+      register: openshift_ai_kuadrant_restarted
+      until: >-
+        (openshift_ai_kuadrant_restarted.resources | first | default({})).status.conditions | default([])
+        | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') | list | length > 0
+      retries: "{{ openshift_ai_kuadrant_ready_retries | int * 2 }}"
+      delay: "{{ openshift_ai_kuadrant_ready_delay }}"
+      failed_when: false
+
+- name: Keep the latest view of Kuadrant
+  ansible.builtin.set_fact:
+    openshift_ai_kuadrant_state: >-
+      {{ openshift_ai_kuadrant_restarted
+         if openshift_ai_kuadrant_restarted is defined and openshift_ai_kuadrant_restarted is not skipped
+         else openshift_ai_kuadrant }}
+
 - name: Report a Kuadrant instance that is not ready
   ansible.builtin.assert:
     that: >-
-      (openshift_ai_kuadrant.resources | first | default({})).status.conditions | default([])
+      (openshift_ai_kuadrant_state.resources | first | default({})).status.conditions | default([])
       | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') | list | length > 0
     fail_msg: >-
       Kuadrant is not ready:
-      {{ (openshift_ai_kuadrant.resources | first | default({})).status.conditions | default([])
+      {{ (openshift_ai_kuadrant_state.resources | first | default({})).status.conditions | default([])
          | map(attribute='message', default='') | select | join('; ') or 'no status yet' }}.
-      Check it with: oc get kuadrant kuadrant -n {{ openshift_ai_kuadrant_namespace }} -o yaml
+      Check it with: oc get kuadrant kuadrant -n {{ openshift_ai_kuadrant_namespace }} -o yaml. If it shows Ready by
+      then, it was still settling: run this phase again
     quiet: true

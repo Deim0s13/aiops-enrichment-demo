@@ -225,6 +225,8 @@
             fail_msg: >-
               ServiceNow did not accept the administrator credentials in aiops-demo/servicenow.
               PDI passwords are reset when an instance is reclaimed or upgraded; check the current one at developer.servicenow.com.
+              If the same password works in the browser, the instance's basic authentication restriction is refusing API
+              logins: give admin the snc_basic_auth_api_access role (laptop setup, step 3, ServiceNow).
             success_msg: ServiceNow is awake and the administrator credentials work.
 
     - name: Check that the GitHub token can read the repository

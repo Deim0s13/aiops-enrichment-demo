@@ -112,12 +112,32 @@ The same service account's token. Nothing shows as you paste it:
 printf 'Registry token: ' && read -rs T && echo && printf %s "$T" | v kv patch -mount=aiops-demo entitlements registry_password=- ; unset T
 ```
 
-**ServiceNow.**
+**ServiceNow.** Run each command on its own. Each prints a prompt and waits; nothing shows as you paste the password. They use `patch`, so the first time you set up, run `v kv put -mount=aiops-demo servicenow instance_url=placeholder` once first, to create the entry. To change one value later, such as a new PDI or a reset password, run only its command.
+
+The instance address, such as `https://dev123456.service-now.com`, with no trailing slash:
 
 ```bash
-v kv put -mount=aiops-demo servicenow instance_url=https://devNNNNNN.service-now.com admin_username=admin
-read -rs T && printf %s "$T" | v kv patch -mount=aiops-demo servicenow admin_password=- ; unset T
+printf 'Instance URL: ' && read -r T && printf %s "$T" | v kv patch -mount=aiops-demo servicenow instance_url=- ; unset T
 ```
+
+The admin user name, usually `admin`:
+
+```bash
+printf 'Admin user name: ' && read -r T && printf %s "$T" | v kv patch -mount=aiops-demo servicenow admin_username=- ; unset T
+```
+
+The admin password:
+
+```bash
+printf 'Admin password: ' && read -rs T && echo && printf %s "$T" | v kv patch -mount=aiops-demo servicenow admin_password=- ; unset T
+```
+
+**Let `admin` use the API (newer PDIs).** ServiceNow's basic authentication restriction refuses API logins with a user name and password from interactive accounts unless they hold the `snc_basic_auth_api_access` role, even when the same password works in the browser: preflight then reports that ServiceNow did not accept the credentials. The kit's own service identities are web-service-only accounts, which the restriction allows; only `admin`, which the build uses to set the PDI up, needs the role. In the PDI, once per instance:
+
+1. Click your avatar (top right) > **Elevate role**, tick **security_admin** and click **Update**.
+2. Open **All** > **User Administration** > **Users**, then `admin`. In the **Roles** tab, click **Edit**, add `snc_basic_auth_api_access` and click **Save**.
+
+If the role cannot be added there, open **All** > **Basic Auth Restriction**, set the decision for `admin` to **Maintain current login** and run it: that grants the same role. This keeps a password login for the build's administrator on a demo instance; a bank would use OAuth for an administrator's API access.
 
 **Source.** AAP syncs this repository as its project with a token that can read it and nothing else (DD16). The repository is public, so it would sync without one, but the token keeps the kit working from a private fork or copy, and it is how AAP reads a bank's source control. In GitHub, open Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token, and set:
 
