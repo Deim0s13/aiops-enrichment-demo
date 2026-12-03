@@ -159,7 +159,7 @@
       - check: "S1: the AI side cannot launch it"
         passed: "{{ workload_remediation_refused.status | default(-1) in [403, 404] }}"
         detail: "{{ workload_eda_identity.username }} got HTTP {{ workload_remediation_refused.status | default('none') }}"
-      - check: "S1: the on-call engineer can, and it captures a heap dump and replaces the pod"
+      - check: "S1: the on-call engineer can launch it, and it captures a heap dump and replaces the pod"
         passed: >-
           {{ workload_remediation_status == 'successful'
              and workload_remediation_artefacts.remediation_dump | default('') | length > 0

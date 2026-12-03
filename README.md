@@ -4,7 +4,7 @@ A reproducible demonstration of AI-assisted incident enrichment using Red Hat An
 
 The whole environment is built and configured with Ansible playbooks, so it can be rebuilt from an empty cluster whenever a demo environment expires.
 
-> **Status:** milestones M1 to M4 are complete: the build, the trigger, read-only diagnostics, retrieval from an approved knowledge index, the model call through a gateway, citation checks, tracing, and the first half of the knowledge loop, all proved on a cluster. The knowledge loop's index refresh after a merge (M4.12) is written and not yet run on a cluster. M5, level 2, is in progress: the catalogued job the work note links to, launched by the on-call engineer (DD35), is written and being proved. A second incident family (M5.3) and demo readiness (M6) follow. [The implementation plan](docs/implementation-plan.md) has the detail.
+> **Status:** milestones M1 to M4 are complete: the build, the trigger, read-only diagnostics, retrieval from an approved knowledge index, the model call through a gateway, citation checks, tracing, and the first half of the knowledge loop, all proved on a cluster. The knowledge loop's index refresh after a merge (M4.12) is written and not yet run on a cluster. M5 is under way: level 2, the catalogued job the work note links to and the on-call engineer launches (DD35), is proved on a cluster. A second incident family (M5.3) and demo readiness (M6) follow. [The implementation plan](docs/implementation-plan.md) has the detail.
 
 ## How it works
 
