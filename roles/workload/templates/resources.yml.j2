@@ -9,8 +9,9 @@ metadata:
 spec:
   replicas: 1
   # The support volume can be attached to one pod at a time, so the old pod stops before the new one
-  # starts (M5.1).
-  strategy: {type: Recreate}
+  # starts (M5.1). The null removes the rolling update settings a deployment built before M5.1 still
+  # has, which the API refuses alongside Recreate; the module patches rather than replaces.
+  strategy: {type: Recreate, rollingUpdate: null}
   selector:
     matchLabels: {app: {{ workload_name }}}
   template:

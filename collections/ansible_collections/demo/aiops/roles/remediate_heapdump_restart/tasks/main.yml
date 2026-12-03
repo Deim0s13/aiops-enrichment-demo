@@ -17,6 +17,8 @@
     resource: incident
     sysparm_query: "number={{ remediate_heapdump_restart_incident }}^stateNOT IN6,7,8"
     display_value: "true"
+    # Reference fields as their names, not as a name and a link.
+    exclude_reference_link: true
     columns: [sys_id, number, cmdb_ci, assignment_group]
   register: remediate_heapdump_restart_found
   until: remediate_heapdump_restart_found is not failed
