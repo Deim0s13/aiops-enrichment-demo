@@ -1,0 +1,94 @@
+---
+# The decommissioning change the changes diagnostic should find for payments-db (DD36). Created once,
+# as the ServiceNow administrator, then re-dated on each re-arm to the day before, because the
+# diagnostic reads change requests updated in the last 24 hours. Sets payments_db_change_number,
+# payments_db_change_state and payments_db_change_dates.
+
+- name: Prepare the ServiceNow connection
+  ansible.builtin.set_fact:
+    payments_db_sn_admin:
+      host: "{{ secrets_values.servicenow_instance_url | regex_replace('/$', '') }}"
+      username: "{{ secrets_values.servicenow_admin_username }}"
+      password: "{{ secrets_values.servicenow_admin_password }}"
+  no_log: true
+
+- name: Find payments-db's configuration item, its support group and the change
+  servicenow.itsm.api_info:
+    instance: "{{ payments_db_sn_admin }}"
+    resource: "{{ item.resource }}"
+    sysparm_query: "{{ item.query }}"
+    columns: "{{ item.columns }}"
+    exclude_reference_link: true
+  loop:
+    - { resource: cmdb_ci, query: "name={{ payments_db_alert_labels.service }}", columns: [sys_id, support_group] }
+    - resource: change_request
+      query: "cmdb_ci.name={{ payments_db_alert_labels.service }}^short_description={{ payments_db_change_description }}^ORDERBYDESCsys_created_on"
+      columns: [sys_id, number]
+  loop_control:
+    label: "{{ item.resource }}"
+  register: payments_db_change_found
+  until: payments_db_change_found is not failed
+  retries: 3
+  delay: 5
+
+- name: Stop if phase 04 has not created the configuration item
+  ansible.builtin.assert:
+    that: payments_db_change_found.results[0].record | length > 0
+    fail_msg: There is no configuration item {{ payments_db_alert_labels.service }} in ServiceNow. Run playbooks/04_servicenow.yml.
+    quiet: true
+
+# Yesterday evening, UTC, as ServiceNow's Table API expects.
+- name: Work out the change's details
+  ansible.builtin.set_fact:
+    payments_db_change_data:
+      short_description: "{{ payments_db_change_description }}"
+      description: "{{ payments_db_change_detail }}"
+      cmdb_ci: "{{ payments_db_change_found.results[0].record[0].sys_id }}"
+      assignment_group: "{{ payments_db_change_found.results[0].record[0].support_group }}"
+      type: normal
+      start_date: "{{ '%Y-%m-%d %H:%M:%S' | strftime(now().timestamp() - 26 * 3600, utc=true) }}"
+      end_date: "{{ '%Y-%m-%d %H:%M:%S' | strftime(now().timestamp() - 25 * 3600, utc=true) }}"
+      state: "3"
+      close_code: successful
+      close_notes: The export's consumer was stopped and removed. The data platform reads the ledger from the nightly extract.
+
+- name: Create the change
+  servicenow.itsm.api:
+    instance: "{{ payments_db_sn_admin }}"
+    resource: change_request
+    action: post
+    data: "{{ payments_db_change_data }}"
+  register: payments_db_change_created
+  when: payments_db_change_found.results[1].record | length == 0
+
+- name: Re-date the change
+  servicenow.itsm.api:
+    instance: "{{ payments_db_sn_admin }}"
+    resource: change_request
+    action: patch
+    sys_id: "{{ payments_db_change_found.results[1].record[0].sys_id }}"
+    data: "{{ payments_db_change_data }}"
+  when: payments_db_change_found.results[1].record | length > 0
+
+# ServiceNow's change state model may hold a change created this way at another state; the report
+# says which, and the evidence reports it as it is.
+- name: Read the change back
+  servicenow.itsm.api_info:
+    instance: "{{ payments_db_sn_admin }}"
+    resource: change_request
+    sysparm_query: "cmdb_ci.name={{ payments_db_alert_labels.service }}^short_description={{ payments_db_change_description }}^ORDERBYDESCsys_created_on"
+    display_value: "true"
+    exclude_reference_link: true
+    columns: [number, state, start_date, end_date]
+  register: payments_db_change_read
+  until: payments_db_change_read is not failed
+  retries: 3
+  delay: 5
+
+- name: Keep what the change says
+  ansible.builtin.set_fact:
+    payments_db_change_number: "{{ (payments_db_change_read.record | first | default({})).number | default('none') }}"
+    payments_db_change_state: "{{ (payments_db_change_read.record | first | default({})).state | default('unknown') }}"
+    payments_db_change_dates: >-
+      {{ (payments_db_change_read.record | first | default({})).start_date | default('?') }} to
+      {{ (payments_db_change_read.record | first | default({})).end_date | default('?') }}

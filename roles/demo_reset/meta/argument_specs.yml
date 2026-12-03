@@ -17,6 +17,28 @@ argument_specs:
       demo_reset_close_notes:
         type: str
         description: The close note written on each incident closed.
+  quiet:
+    short_description: Wait for the alerts to clear, close what they raised, check nothing is running and say what is ready
+    options:
+      demo_reset_quiet_namespace:
+        type: str
+        required: true
+        description: The workload namespace, whose alerts must clear and whose services must be running.
+      demo_reset_aap_namespace:
+        type: str
+        required: true
+        description: The AAP namespace, for its address and the on-call engineer's password Secret.
+      demo_reset_groups:
+        type: list
+        elements: str
+        required: true
+        description: The groups whose demo incidents are closed.
+      demo_reset_s4_state:
+        type: str
+        description: What the re-arm of scenario S4 reported.
+      demo_reset_knowledge_state:
+        type: str
+        description: Whether the knowledge loop's resolutions were kept or removed.
   knowledge:
     short_description: Close the knowledge bot's open pull requests and delete their branches (DD33)
     options:

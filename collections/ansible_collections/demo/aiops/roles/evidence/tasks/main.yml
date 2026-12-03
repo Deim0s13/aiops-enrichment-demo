@@ -4,9 +4,10 @@
     evidence_target: >-
       {{ (evidence_service_map[evidence_cmdb_ci] | combine({'service': evidence_cmdb_ci}))
          if evidence_cmdb_ci | length > 0 and evidence_cmdb_ci in evidence_service_map else {} }}
-    evidence_prefix: "{{ {'pod_status': 'EV-POD', 'metrics': 'EV-MET', 'changes': 'EV-CHG', 'logs': 'EV-LOG'}[evidence_diagnostic] }}"
+    evidence_prefix: >-
+      {{ {'pod_status': 'EV-POD', 'metrics': 'EV-MET', 'changes': 'EV-CHG', 'logs': 'EV-LOG', 'database': 'EV-DB'}[evidence_diagnostic] }}
     evidence_source: "{{ {'pod_status': 'openshift.pod_status', 'metrics': 'openshift.metrics', 'changes': 'openshift.rollouts',
-                          'logs': 'openshift.logs'}[evidence_diagnostic] }}"
+                          'logs': 'openshift.logs', 'database': 'postgresql.status'}[evidence_diagnostic] }}"
     evidence_items: []
 
 - name: Take the cluster connection from the job's credential
@@ -41,6 +42,7 @@
               {{ (ansible_failed_result.msg | default('unknown error') | string | truncate(300)) }}
             ref: ""
 
+# The database diagnostic applies to few items, so an unmapped one is not a gap in its evidence.
 - name: Record that there is nothing to diagnose
   ansible.builtin.set_fact:
     evidence_items:
@@ -51,7 +53,7 @@
           No {{ evidence_diagnostic | replace('_', ' ') }} diagnostic was run: the incident's configuration item
           ({{ evidence_cmdb_ci or 'none' }}) is not in the service map.
         ref: ""
-  when: evidence_target | length == 0
+  when: evidence_target | length == 0 and evidence_diagnostic != 'database'
 
 # Evidence is redacted here, at the source, before it is published (DD28): workflow artefacts are kept
 # in AAP's job records and passed to the next job as variables, so anything left in them would stay in

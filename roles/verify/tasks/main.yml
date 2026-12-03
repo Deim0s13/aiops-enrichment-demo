@@ -15,5 +15,25 @@
   ansible.builtin.include_tasks: trust.yml
   when: verify_trust | bool
 
+# DD36: the second incident family, added as content, end to end; re-armed afterwards, so the scenario
+# can be run again by hand.
+- name: "V10: a second incident family, added as content (S4)"
+  ansible.builtin.include_role:
+    name: payments_db
+    tasks_from: checks
+  vars:
+    payments_db_namespace: "{{ verify_workload_namespace }}"
+    payments_db_caller_namespace: "{{ verify_aap_namespace }}"
+    payments_db_image: "{{ verify_payments_db.image }}"
+    payments_db_support_group: "{{ verify_payments_db.support_group }}"
+    payments_db_alert_ratio: "{{ verify_payments_db.alert_ratio }}"
+    payments_db_slot: "{{ verify_payments_db.slot }}"
+  when: verify_s4 | bool
+
+- name: Record V10
+  ansible.builtin.set_fact:
+    verify_results: "{{ verify_results + payments_db_results | map('combine', {'id': 'V10'}) | list }}"
+  when: verify_s4 | bool
+
 - name: Report and judge
   ansible.builtin.include_tasks: report.yml

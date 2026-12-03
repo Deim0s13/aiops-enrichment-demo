@@ -18,7 +18,7 @@ argument_specs:
       itsm_alert_assignment_group:
         type: str
         required: true
-        description: Name of the assignment group new incidents go to.
+        description: Name of the assignment group new incidents go to when their configuration item names no support group.
       itsm_alert_category:
         type: str
         description: Category of new incidents.

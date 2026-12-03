@@ -1,0 +1,48 @@
+---
+argument_specs:
+  main:
+    short_description: Deploy payments-db, the payments ledger database, set up scenario S4 and prove it (DD36)
+    description:
+      - PostgreSQL 16 from the shared postgres role, with logical decoding, a small volume, a network policy and an alert
+        rule on the volume's use.
+      - The month-end table and batch, the database diagnostic's read-only account and the demo control's batch account,
+        with the passwords phase 07 generated, and the replication slot the decommissioned export left behind.
+      - Ends re-armed, and proves scenario S4 end to end when payments_db_checks is true.
+    options: &options
+      payments_db_namespace:
+        type: str
+        required: true
+        description: The namespace the database runs in, the workload's.
+      payments_db_caller_namespace:
+        type: str
+        required: true
+        description: The AAP namespace, which may connect to the database and holds AAP's passwords for it.
+      payments_db_image:
+        type: str
+        required: true
+        description: The PostgreSQL image, pinned to a tag.
+      payments_db_support_group:
+        type: str
+        required: true
+        description: The ServiceNow group that supports payments-db and gets its incidents.
+      payments_db_storage_gib:
+        type: int
+        description: Size of the data volume, in GiB.
+      payments_db_alert_ratio:
+        type: float
+        description: How full the volume is when the alert fires.
+      payments_db_batch_ratio:
+        type: float
+        description: Share of the volume's nominal size the database and its log take when the batch stops.
+      payments_db_slot:
+        type: str
+        description: The replication slot the decommissioned export left behind.
+      payments_db_checks:
+        type: bool
+        description: Prove scenario S4 on this run.
+  rearm:
+    short_description: Put scenario S4 back to its starting point (reset.yml)
+    options: *options
+  checks:
+    short_description: Prove scenario S4 end to end and re-arm it, setting payments_db_results (verify.yml, V10)
+    options: *options

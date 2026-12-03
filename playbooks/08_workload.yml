@@ -1,14 +1,14 @@
 ---
 # Phase 08: the sample service payments-notify (DD01) in demo-payments, built in the cluster, with its
-# heap metrics, alert rules and network policies, and a check of the single fault scenario end to end.
+# heap metrics, alert rules and network policies, and checks of its scenarios end to end (S1, S2, S6).
+# Then payments-db, the payments ledger database, and scenario S4 (DD36), proved and re-armed.
 #   ansible-navigator run playbooks/08_workload.yml
 #
 # Run phases 01 (user workload monitoring) and 07 (the integration stand-in the alerts are routed to)
 # first. The cluster builds from GitHub, so push changes to services/payments-notify first. Safe to
-# rerun; the check triggers the fault once on each run, which raises or adds to a real incident and
-# takes about five minutes. reset.yml closes the incident.
+# rerun; the checks raise real incidents and take about 25 minutes. reset.yml closes the incidents.
 
-- name: "Phase 08 | Workload: payments-notify, its metrics and alert rules"
+- name: "Phase 08 | Workload: payments-notify and payments-db, their metrics and alert rules"
   hosts: localhost
   gather_facts: false
   tags: [workload]
@@ -44,6 +44,19 @@
         workload_repository: "{{ demo_repository }}"
         workload_assignment_group: "{{ demo_servicenow.assignment_group }}"
 
+    - name: Deploy payments-db and prove scenario S4
+      ansible.builtin.include_role:
+        name: payments_db
+      vars:
+        payments_db_namespace: "{{ demo_namespaces.workload }}"
+        payments_db_caller_namespace: "{{ demo_namespaces.aap }}"
+        payments_db_image: "{{ demo_images.postgresql }}"
+        payments_db_support_group: "{{ demo_service_map['payments-db'].support_group }}"
+        payments_db_storage_gib: "{{ demo_payments_db.storage_gib }}"
+        payments_db_alert_ratio: "{{ demo_payments_db.alert_ratio }}"
+        payments_db_batch_ratio: "{{ demo_payments_db.batch_ratio }}"
+        payments_db_slot: "{{ demo_payments_db.slot }}"
+
     - name: Report what phase 08 found and changed
       ansible.builtin.debug:
-        msg: "{{ workload_report }}"
+        msg: "{{ workload_report + payments_db_report }}"

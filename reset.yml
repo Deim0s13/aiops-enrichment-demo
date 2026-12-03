@@ -1,10 +1,12 @@
 ---
-# Back to a clean demo between runs:
+# Back to a clean demo between runs, and the point to start a hands-on session from:
 #   ansible-navigator run reset.yml
-# Restarts the sample service with a new pod, which clears a recurring fault, then resolves and closes
-# the demo's own incidents (raised by svc-monitoring in the on-call group), with a close note, and
-# deletes anything the build checks left behind. Touches nothing else in the PDI or the cluster. If
-# the knowledge bot is set up (DD33), closes its open pull requests and deletes their branches too.
+# Restarts the sample service with a new pod, which clears a recurring fault, re-arms the payments
+# ledger's storage scenario (S4, DD36), then resolves and closes the demo's own incidents (raised by
+# svc-monitoring in the demo's groups), with a close note, and deletes anything the build checks left
+# behind. If the knowledge bot is set up (DD33), closes its open pull requests and deletes their
+# branches too. Finally it waits for the alerts to clear, closes anything they raised meanwhile,
+# checks that nothing is running and says what is ready. Touches nothing else in the PDI or the cluster.
 # Approved knowledge stays, so the next incident can use what the knowledge loop learned. To remove
 # that too, for a clean demo (DD34):
 #   ansible-navigator run reset.yml -e demo_reset_knowledge=true
@@ -67,6 +69,33 @@
              else 'Could not clear the support volume (HTTP ' ~ workload_trigger.status | default(-1) ~ '): payments-notify may not be deployed' }}
       when: demo_reset_cluster | default(true) | bool
 
+    # DD36: the payments ledger's month-end rows cleared and the abandoned slot back, so S4 runs again.
+    - name: Find payments-db
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        namespace: "{{ demo_namespaces.workload }}"
+        name: payments-db
+      register: reset_payments_db
+      until: reset_payments_db is not failed
+      retries: 3
+      delay: 5
+      when: demo_reset_cluster | default(true) | bool
+
+    - name: Re-arm the payments ledger's storage scenario
+      ansible.builtin.include_role:
+        name: payments_db
+        tasks_from: rearm
+      vars:
+        payments_db_namespace: "{{ demo_namespaces.workload }}"
+        payments_db_caller_namespace: "{{ demo_namespaces.aap }}"
+        payments_db_image: "{{ demo_images.postgresql }}"
+        payments_db_support_group: "{{ demo_service_map['payments-db'].support_group }}"
+        payments_db_slot: "{{ demo_payments_db.slot }}"
+      when:
+        - demo_reset_cluster | default(true) | bool
+        - reset_payments_db.resources | default([]) | length > 0
+
     - name: Say that the cluster was left alone
       ansible.builtin.debug:
         msg: >-
@@ -78,7 +107,10 @@
       ansible.builtin.include_role:
         name: demo_reset
       vars:
-        demo_reset_assignment_group: "{{ demo_servicenow.assignment_group }}"
+        demo_reset_assignment_group: "{{ reset_group }}"
+      loop: "{{ [demo_servicenow.assignment_group] + demo_servicenow.other_groups | map(attribute='name') | list }}"
+      loop_control:
+        loop_var: reset_group
 
     - name: Close the knowledge bot's open pull requests
       ansible.builtin.include_role:
@@ -104,3 +136,19 @@
           Approved knowledge was kept, including any resolution the knowledge loop added, so the next incident can use it.
           For a clean demo, run the reset with -e demo_reset_knowledge=true to remove those too.
       when: not demo_reset_knowledge | default(false) | bool
+
+    # Last, so everything above has had its effect: nothing running, and the demo ready to run by hand.
+    - name: Wait for the alerts to clear, check nothing is running, and say what is ready
+      ansible.builtin.include_role:
+        name: demo_reset
+        tasks_from: quiet
+      vars:
+        demo_reset_quiet_namespace: "{{ demo_namespaces.workload }}"
+        demo_reset_aap_namespace: "{{ demo_namespaces.aap }}"
+        demo_reset_groups: "{{ [demo_servicenow.assignment_group] + demo_servicenow.other_groups | map(attribute='name') | list }}"
+        demo_reset_s4_state: "{{ payments_db_rearm_report | default('S4 not re-armed: payments-db is not deployed (run phase 08)') }}"
+        demo_reset_knowledge_state: >-
+          {{ 'the knowledge loop''s resolutions were removed, so S6 can be shown from the start'
+             if demo_reset_knowledge | default(false) | bool
+             else 'approved knowledge was kept, including anything the knowledge loop added; -e demo_reset_knowledge=true removes it' }}
+      when: demo_reset_cluster | default(true) | bool

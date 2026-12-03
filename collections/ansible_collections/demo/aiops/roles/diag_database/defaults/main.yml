@@ -1,0 +1,7 @@
+---
+# The database diagnostic (DD36): read-only questions to a PostgreSQL database, as an account holding
+# pg_monitor only. The account and the CA bundle come from the job's PostgreSQL credential as PGUSER,
+# PGPASSWORD and PGSSLROOTCERT, which PostgreSQL's client library reads itself.
+diag_database_connect_timeout: 10
+# Most replication slots and databases reported.
+diag_database_max_rows: 5

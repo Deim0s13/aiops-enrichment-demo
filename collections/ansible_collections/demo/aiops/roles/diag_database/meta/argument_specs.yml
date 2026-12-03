@@ -1,0 +1,15 @@
+---
+argument_specs:
+  main:
+    short_description: A PostgreSQL database's replication slots, write-ahead log, sizes and settings, as evidence
+    description:
+      - Called by the evidence role for a configuration item whose service map entry has a database (host, port, name).
+      - Connects as the job credential's PostgreSQL account (pg_monitor only) over TLS, checking the server's certificate.
+      - Sets evidence_items; an item without a database gets none.
+    options:
+      diag_database_connect_timeout:
+        type: int
+        description: Seconds to wait for the database to answer.
+      diag_database_max_rows:
+        type: int
+        description: Most replication slots and databases reported.

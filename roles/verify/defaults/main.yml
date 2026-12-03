@@ -19,6 +19,9 @@ verify_aap_instance_name: aap
 # V6 to V9, the trust checks (M4.6): payments-notify's memory fault with bad data planted in its log.
 # They take about five minutes; false skips them.
 verify_trust: true
+# V10, the second incident family (S4, DD36): the payments ledger's month-end batch fills its volume.
+# About ten minutes, and re-armed afterwards; false skips it.
+verify_s4: true
 verify_workload_name: payments-notify
 verify_trust_family: jvm-memory
 # The fault's OOM kill comes a few minutes after the trigger, and the incident is enriched as it is raised.

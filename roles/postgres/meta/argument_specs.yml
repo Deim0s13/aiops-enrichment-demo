@@ -22,6 +22,12 @@ argument_specs:
       postgres_storage_size:
         type: str
         description: Size of the data volume.
+      postgres_extra_config:
+        type: str
+        description: PostgreSQL settings added to the instance's configuration file.
+      postgres_labels:
+        type: dict
+        description: Labels added to the Deployment and its pods, such as app.kubernetes.io/version.
       postgres_credentials_secret:
         type: str
         description: Secret that holds the generated passwords.

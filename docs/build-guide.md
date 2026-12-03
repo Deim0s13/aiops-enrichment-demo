@@ -279,8 +279,8 @@ ansible-navigator run playbooks/04_servicenow.yml
 What it does (role `servicenow`), against the PDI in Vault, as its administrator:
 
 1. **Adds the custom fields** to the incident table: the enrichment fields `u_ai_enrichment_state` and `u_ai_enrichment_rating`, with their choices, and `u_ai_enrichment_rev` (design section 5.4); and the integration stand-in's own record of the alerts it has added to an incident, `u_acme_alert_occurrences` and `u_acme_alert_state` (DD19).
-2. **Creates the on-call group**, ACME Payments On-call (`demo_servicenow.assignment_group`), with one fictional member, ACME On-call engineer (`oncall@acme-bank.example`), so the group's notifications have a recipient. Incidents assigned to the group, in the Software category, are the ones the trigger will pick up.
-3. **Creates the configuration items** in the service map (`demo_service_map`), such as `payments-notify`, as applications supported by the on-call group. The integration stand-in sets the configuration item on the incidents it raises, and the diagnostics use it to find what to look at.
+2. **Creates the groups**: the on-call group, ACME Payments On-call (`demo_servicenow.assignment_group`), with one fictional member, ACME On-call engineer (`oncall@acme-bank.example`), so the group's notifications have a recipient; and ACME Database Operations (`demo_servicenow.other_groups`, DD36), which supports the payments ledger database. Incidents assigned to either group, in the Software category, are the ones the trigger will pick up.
+3. **Creates the configuration items** in the service map (`demo_service_map`), `payments-notify` and `payments-db`, as applications, each with its support group: the on-call group, unless the map names another. The integration stand-in sets the configuration item on the incidents it raises and assigns each to the item's support group, and the diagnostics use it to find what to look at.
 4. **Creates a custom role per service identity**, `acme_monitoring_integration`, `acme_ai_enrichment` and `acme_automation`, which marks what each identity is for (design section 6.1).
 5. **Creates the service identities**, `svc-monitoring`, `svc-ai-enrichment` and `svc-automation` (the identity the catalogued jobs record what they did as, DD35), as web service only accounts that cannot sign in to the ServiceNow interface. Each holds its custom role and `itil`, for access to the incident table.
 6. **Sets their passwords.** The PDI outlives the cluster, so each password is kept in a Secret in the `aap` namespace (`servicenow-svc-monitoring`, `servicenow-svc-ai-enrichment`, `servicenow-svc-automation`), where phase 07 will read it. A password is generated and set only when the cluster has none or the stored one no longer works, so the first run on a new environment resets them all, and a rerun changes nothing. Either way, it signs in as the identity to prove the password works.
@@ -292,6 +292,8 @@ Each record is found first, created if missing and changed only where it differs
 
 ```text
 - 'Fields: 5; created incident.u_ai_enrichment_state, ...; none updated'
+- ...
+- 'Groups: 2; created ACME Payments On-call, ACME Database Operations; none updated'
 - ...
 - 'Guards: 3; created ACME guard: AI enrichment writer, ACME guard: monitoring integration, ACME guard: automation; none updated'
 - 'Notifications: 1; created AI enrichment ready; none updated'
@@ -321,6 +323,8 @@ What it does (role `knowledge`, DD21):
    - the read-only identity sees only approved, internal passages, whatever it asks for
    - it cannot change the index
    - a search for the memory fault, for `payments-notify` 2.4.1, finds the current runbook or a past resolution first, and never the superseded runbook, the restricted document or another service's resolution
+
+   M5.3 (DD36) added two documents for `payments-db` 16.x, the runbook KB-RB-026 and the past resolution KB-RS-037: rerun this phase once they are on `main`.
 6. **Reports a calibration measurement**, which is never judged: the best score of a provider throttling question, which no document answers (scenario S2), beside the memory fault's best score. The enrichment service's relevance threshold belongs between the two (it is 0.75, set from this line in M4.7). The last part runs the service's document gate (DD27) on each scenario's incident description: the closest documents, their scores, and which pass. The memory fault's runbook or resolutions must pass and nothing may pass for throttling; if that changes, the gate needs resetting:
 
    ```text
@@ -378,6 +382,8 @@ What it does (role `ee_publish`):
 
 On a rerun, the image is `already in the cluster` and the recap shows `changed=0`. Rerun this step whenever you rebuild the execution environment.
 
+M5.3 (DD36) added `community.postgresql` and PostgreSQL's client library (`psycopg2-binary`) to the execution environment, for the database diagnostic and the demo control's month-end batch. An environment built before then lacks them: rebuild it as in laptop-setup step 4, then rerun this step. `community.postgresql` comes from Ansible Galaxy, not Automation Hub, and is community-supported rather than certified by Red Hat.
+
 ## 12 Phase 07: AAP content
 
 AAP syncs its project from GitHub, so **commit and push** your changes before running this phase: AAP runs what is on `main`, not what is on your laptop.
@@ -392,8 +398,8 @@ What it does (role `aap_content`, the automation team's part). The content is de
 2. **Project** from this repository, with the read-only GitHub token (DD16), and the **execution environment** published in step 11, pinned by digest.
 3. **Enrichment service credential**: its address, its token from phase 06 and OpenShift's service CA bundle, which AAP writes to a file for the job, so the job checks the service's certificate. The work note step asks the service, checks its answer against design 5.3 (shape, citations, catalogue) and only then writes the note.
 4. **ServiceNow credentials** for `svc-ai-enrichment` and, for the integration stand-in only, `svc-monitoring`, through a custom credential type that hands the connection to the `servicenow.itsm` modules as environment variables, so no playbook holds a ServiceNow address or password. The passwords come from the Secrets phase 04 keeps.
-5. **The enrichment job templates and the AI incident enrichment workflow**: mark pending; then four diagnostics side by side; then, once all four have finished, write the work note with their evidence. Failing to mark the incident pending or to write the note leads to the failure branch, which records enrichment as unavailable (design 5.5); a failed diagnostic only leaves a gap in the note.
-6. **The diagnostics** (design 5.2, DD20): four read-only job templates (pod status and events, metrics, recent changes, log excerpt) that run as the `aiops-diagnostics` service account, which this phase creates in `aap`. Their credential is a standard *OpenShift or Kubernetes API Bearer Token* credential holding a token that OpenShift issues for 7 days; the token is kept in the `aiops-diagnostics-token` Secret and renewed when less than 2 days remain. AAP does not let a job pod carry a service account token of its own, so the credential is how the jobs reach the cluster. Phase 08 gives the account `view` on the workload's namespace. Each template carries the service map, so the diagnostics look only where the incident's configuration item says, and each runs for at most 60 seconds.
+5. **The enrichment job templates and the AI incident enrichment workflow**: mark pending; then five diagnostics side by side; then, once all five have finished, write the work note with their evidence. Failing to mark the incident pending or to write the note leads to the failure branch, which records enrichment as unavailable (design 5.5); a failed diagnostic only leaves a gap in the note.
+6. **The diagnostics** (design 5.2, DD20): four read-only job templates (pod status and events, metrics, recent changes, log excerpt) that run as the `aiops-diagnostics` service account, which this phase creates in `aap`. Their credential is a standard *OpenShift or Kubernetes API Bearer Token* credential holding a token that OpenShift issues for 7 days; the token is kept in the `aiops-diagnostics-token` Secret and renewed when less than 2 days remain. AAP does not let a job pod carry a service account token of its own, so the credential is how the jobs reach the cluster. Phase 08 gives the account `view` on the workload's namespace. Each template carries the service map, so the diagnostics look only where the incident's configuration item says, and each runs for at most 60 seconds. The fifth, *AI enrichment \| Diagnostics: database* (DD36), runs only for an item the map gives a PostgreSQL database: it connects to `payments-db` as `aiops_diag`, which holds `pg_monitor` only, through a credential of the new *ACME PostgreSQL client* type, which hands the account and the service CA bundle to PostgreSQL's client library, so the server's certificate is checked and no playbook handles the password. Phase 07 generates the password, kept in the `payments-db-aiops-diag` Secret, and phase 08 creates the account with it.
 7. **The trigger's user**, `svc-eda-enrichment`, which may launch the workflow and nothing else (design 6.1). Its password is generated once and kept in the `aap-svc-eda-enrichment` Secret.
 8. **The monitoring integration stand-in** (DD19), kept apart from the AI path as the bank's real integration would be: the job template *Integration | Raise incident*, which runs as `svc-monitoring`, one job at a time; its own AAP user, `svc-eda-integration` (Secret `aap-svc-eda-integration`), which may launch that template and nothing else; a second event stream, *Alertmanager alerts*, protected by a user name and password, because Alertmanager can only sign in with Basic authentication (Secret `eda-event-stream-alertmanager`, which phase 08 copies for Alertmanager); and the *Monitoring integration* activation of `rulebooks/integration_alerts.yml`, which passes only the notification's alerts to the job.
 9. **In Event-Driven Ansible**: the same project, Red Hat's supported decision environment for AAP 2.7, pinned in `demo_aap_decision_environment` (the AAP 2.7 operator sets up none), the **event stream** ServiceNow will post to, protected by a token kept in the `eda-event-stream-servicenow` Secret, and the **rulebook activation** of `rulebooks/incident_enrichment.yml`. The rulebook passes only the incident's fields to the workflow, not the whole event. The first activation pulls the decision environment, which takes a few minutes.
@@ -423,6 +429,7 @@ What it does (role `aap_content`, the automation team's part). The content is de
 14. **The knowledge bot** (DD33, scenario S6), once its GitHub App is in Vault (laptop setup, step 3, *The knowledge bot*): a credential type and credential for `acme-knowledge-bot`, whose private key AAP writes to a file for the job; the job template *Knowledge \| Draft resolution*, which only the trigger's user may launch; a second rule in the enrichment rulebook, for knowledge events; and, in ServiceNow, the *ACME resolution notes* template and the *ACME trigger: knowledge draft* business rule, which posts an incident of the on-call group resolved with Knowledge ticked. An activation whose rules have changed is recreated, since an activation keeps the rulebook it was created with.
 15. **The index refresh** (DD34), with the knowledge bot: an event stream that checks GitHub's signature on each delivery (a generated secret, kept in the AAP namespace); the activation *Knowledge index refresh*, whose rulebook launches *Knowledge | Refresh index* after each push to `main`, as the enrichment trigger's user; that job, which runs as the `aiops-knowledge-refresh` service account (only allowed to run the ingestion Job in the enrichment namespace, through a time-limited token, like the diagnostics) and reloads the index from the pushed commit when it changed `knowledge/`; and the App's webhook, pointed at the event stream with the secret. The report says if the App is not subscribed to push events (laptop setup, step 3, *The knowledge bot*).
 16. **The catalogued remediation job** (DD35, level 2): *Remediate \| payments-heapdump-restart*, whose survey asks for the incident and the pod and which accepts nothing else at launch. Only **`acme.oncall`**, the on-call engineer's AAP account, may launch it; its password is generated once and kept in the `aap-acme-oncall` Secret. The job runs in the cluster as the `aiops-remediation` service account, through a time-limited token like the diagnostics, and records what it did in ServiceNow as `svc-automation`. Once the job exists, this phase looks up its ID and gives the work note job its link, so the note tells the engineer where to launch it. On a first build that takes a second update of the note job, which the report shows as changed. Phase 08 grants the service account what it needs in `demo-payments` and proves the job.
+17. **The demo control's month-end batch** (DD36, scenario S4): the demo control, *Demo \| Trigger memory fault*, gains a `db-storage` choice and a credential for `ledger_batch`, an account on `payments-db` that may only run the month-end batch (password in the `payments-db-ledger-batch` Secret). The template's name predates the database scenario and is kept, so a rebuild leaves no second template behind.
 
 ## 13 Phase 08: workload
 
@@ -432,7 +439,7 @@ The cluster builds the sample service from GitHub, so **push** any change to `se
 ansible-navigator run playbooks/08_workload.yml
 ```
 
-What it does (role `workload`):
+What it does (role `workload`, then role `payments_db`):
 
 1. **Builds `payments-notify`** in the cluster, in `demo-payments`, with the same build role as the enrichment service: only when its directory has changed, deployed pinned by digest.
 2. **Deploys it deliberately misconfigured**, as many real JVM services are: its maximum heap equals its container's 256 MiB memory limit. It has a 1 GiB support volume, `payments-notify-support`, where its support endpoint writes heap dumps for the catalogued job (DD35), keeping the latest two; because the volume attaches to one pod at a time, the deployment replaces its pod rather than rolling. Its deployment is labelled with its release, `app.kubernetes.io/version: 2.4.1`, which the diagnostics read so enrichment retrieves only documents for 2.x. When its notification template cache grows, the JVM's own memory pushes the container over the limit before the heap is full, so the kernel kills it (OOMKilled) rather than Java raising an error (DD18).
@@ -441,15 +448,19 @@ What it does (role `workload`):
 5. **Applies network policies**: only the `aap` namespace (where the fault trigger runs) and user workload monitoring (which scrapes it) can reach the service.
 6. **Lets the diagnostics read this namespace**: a RoleBinding gives the `aiops-diagnostics` service account from phase 07 `view` here, and nowhere else (DD20).
 7. **Lets the catalogued job restart the service** (DD35): a Role and RoleBinding give phase 07's `aiops-remediation` service account the right to read this namespace's pods and to restart the `payments-notify` deployment, and nothing else.
-8. **Proves the fault, end to end**: it triggers the recurring scenario from the `aap` namespace, waits for the OOM kill and the restart, and confirms through the metrics API that the heap peak was recorded and both alerts fired. Then it confirms in ServiceNow that the alerts raised one incident, or added to the one already open, as `svc-monitoring`; that the OOM kill raised it to priority 2; that the AI trigger enriched it; that the work note carries evidence from all four diagnostics; and that the enrichment is grounded: its outcome is `enriched`, the running version reached the note, and its knowledge includes the current runbook or a past resolution and nothing it must never use; that its documented fix cites the runbook's or a resolution's actions; and that the note leads to its trace in MLflow. Then it proves level 2 (DD35): the note links to the catalogued job; the trigger's user, the AI side's identity, is refused when it tries to launch it; `acme.oncall` launches it with the incident and the pod; the job takes a heap dump and replaces the pod; its `[Automation]` work note is written by `svc-automation` and names `acme.oncall`; and the new pod has not restarted three minutes later, so the recurring fault is gone. Set `workload_check_remediation=false` to skip this part, and the check uses the single scenario instead. Then it proves the throttling scenario (S2, DD25) on a fresh pod: the fault starts, its backlog alert fires, it raises its own incident at priority 2, and the note says there is no documented fix, with no next steps and no job, and gives fixes researched in MessageHub's documentation, each citing the page it comes from, with steps. It clears the fault afterwards. Set `workload_check_throttling=false` to skip this part. If an earlier run left the problem's incident open, the check closes it first, with a note saying why, because enrichment runs once, when an incident is raised. This takes about fifteen minutes on every run, and leaves two real incidents behind: `reset.yml` closes them.
+8. **Proves the fault, end to end**: it triggers the recurring scenario from the `aap` namespace, waits for the OOM kill and the restart, and confirms through the metrics API that the heap peak was recorded and both alerts fired. Then it confirms in ServiceNow that the alerts raised one incident, or added to the one already open, as `svc-monitoring`; that the OOM kill raised it to priority 2; that the AI trigger enriched it; that the work note carries evidence from the four diagnostics that apply to it; and that the enrichment is grounded: its outcome is `enriched`, the running version reached the note, and its knowledge includes the current runbook or a past resolution and nothing it must never use; that its documented fix cites the runbook's or a resolution's actions; and that the note leads to its trace in MLflow. Then it proves level 2 (DD35): the note links to the catalogued job; the trigger's user, the AI side's identity, is refused when it tries to launch it; `acme.oncall` launches it with the incident and the pod; the job takes a heap dump and replaces the pod; its `[Automation]` work note is written by `svc-automation` and names `acme.oncall`; and the new pod has not restarted three minutes later, so the recurring fault is gone. Set `workload_check_remediation=false` to skip this part, and the check uses the single scenario instead. Then it proves the throttling scenario (S2, DD25) on a fresh pod: the fault starts, its backlog alert fires, it raises its own incident at priority 2, and the note says there is no documented fix, with no next steps and no job, and gives fixes researched in MessageHub's documentation, each citing the page it comes from, with steps. It clears the fault afterwards. Set `workload_check_throttling=false` to skip this part. If an earlier run left the problem's incident open, the check closes it first, with a note saying why, because enrichment runs once, when an incident is raised. This takes about fifteen minutes on every run, and leaves two real incidents behind: `reset.yml` closes them.
+9. **Deploys `payments-db`**, the payments ledger database (DD36), with the shared PostgreSQL role: PostgreSQL 16 in `demo-payments`, over TLS from the service CA, on a 2 GiB volume, labelled `app.kubernetes.io/version: 16`. It runs with logical decoding and no limit on the log a replication slot may hold (`max_slot_wal_keep_size` unset), the misconfiguration the fault relies on, and logs to the container's output. A network policy admits the `aap` namespace and pods in its own namespace, and the alert rule `PaymentsDbVolumeFilling` fires when the volume is more than 75% full for two minutes, from the platform's kubelet volume metrics. A setup Job creates the month-end table and batch, and AAP's two accounts with the passwords phase 07 generated: `aiops_diag` (`pg_monitor` only) and `ledger_batch` (may only run the batch).
+10. **Arms scenario S4**: clears the month-end rows, creates the slot `ledger_export` that the retired change data capture export left behind, and creates or re-dates the ServiceNow change that retired it, *Decommission the ledger change data capture export to the data platform*, to the day before, because the changes diagnostic reads changes from the last 24 hours. The report says which state ServiceNow holds the change at: its change model may keep a change created over the API at an earlier state than Closed.
+11. **Proves S4**, as a presenter would run it: it launches the demo control with `db-storage` as the AAP administrator; the month-end batch fills the volume to about 85% and the alert fires; the incident is raised against `payments-db`, for ACME Database Operations, as `svc-monitoring`, at priority 2; the note carries the database diagnostic's evidence, naming `ledger_export`; its documented fix comes from KB-RB-026 or KB-RS-037; and it recommends no job, not even the failover the catalogue offers. Then it applies the runbook's fix as the database administrator would (drop the slot, checkpoint), checks the volume falls below 75% and the alert clears, and re-arms the scenario. This adds about ten minutes; set `payments_db_checks=false` to skip it. The incident stays open for review, and `reset.yml` closes it.
 
 ### Triggering the fault in a demo
 
-There are three scenarios:
+There are four scenarios, the first three on `payments-notify`:
 
 - **Single**: the cache grows for a few minutes, the container is OOMKilled once, and it restarts clean.
 - **Recurring** (the survey's default, S1): as single, but the fault resumes after every restart, so the service keeps failing until an engineer acts with the catalogued job, which replaces the pod. `reset.yml` clears it too.
 - **Throttling** (S2): MessageHub refuses payments-notify's deliveries with HTTP 429 for about 15 minutes, and customer confirmations queue. Nothing restarts. No runbook covers it, so the note says there is no documented fix, and gives fixes researched in MessageHub's documentation, each citing the page it comes from, with steps, who acts and how to verify (DD29).
+- **db-storage** (S4, DD36): the month-end batch adds rows to the payments ledger, `payments-db`, until its volume is about 85% full, while the slot left by the retired export holds every write-ahead log segment. The incident goes to ACME Database Operations. The fix is a person's, by hand: see *Fixing the ledger by hand (S4)* below.
 
 Run `reset.yml` between scenarios. The diagnostics look back 30 minutes, so without a reset, the memory fault's restart and log would turn up in the throttling incident's evidence.
 
@@ -501,6 +512,41 @@ oc -n aap get secret aap-acme-oncall -o jsonpath='{.data.password}' | base64 -d;
 
 The heap dumps stay on the support volume, for the application team, until the next reset. Resolve the incident as in S6, or leave it for `reset.yml`.
 
+### Fixing the ledger by hand (S4)
+
+Launch **Demo | Trigger memory fault** with **db-storage**. The batch takes a minute or two; the job's last line says how much the ledger now takes. Within about three minutes, `PaymentsDbVolumeFilling` fires and an incident for `payments-db` appears in ACME Database Operations, with the AI note shortly after. Points to show in the note:
+
+- the database diagnostic's evidence (`EV-DB-...`): slot `ledger_export` inactive, holding most of the log, and `max_slot_wal_keep_size` with no limit
+- the changes diagnostic's evidence: the change that retired the export the day before
+- the documented fix, from KB-RB-026: confirm with the slot's owner, then drop the slot; do not restart and do not fail over
+- *Recommended automation: none*, although the catalogue offers `payments-db-failover` for this database
+
+Then act as the database administrator, once the owner has agreed, which the closed change records. Open a session on the database in one terminal:
+
+```bash
+oc -n demo-payments rsh deploy/payments-db
+```
+
+In that session, look at the slots, as the runbook's diagnosis does:
+
+```bash
+psql -d ledger -c "SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS held FROM pg_replication_slots;"
+```
+
+Drop the slot and checkpoint, as the runbook's level 2 does:
+
+```bash
+psql -d ledger -c "SELECT pg_drop_replication_slot('ledger_export');" -c "CHECKPOINT;"
+```
+
+Check the log has gone, then leave the session with `exit`:
+
+```bash
+psql -d ledger -c "SELECT pg_size_pretty(sum(size)) AS wal FROM pg_ls_waldir();"
+```
+
+The volume falls to about half full and the alert clears within a few minutes. The month-end rows stay: they are the ledger's data. `reset.yml` clears them and puts the slot back, so the scenario can be run again.
+
 If no incident appears, look at the Alertmanager log first, then the *Monitoring integration* activation's history in AAP:
 
 ```bash
@@ -509,7 +555,7 @@ oc -n openshift-user-workload-monitoring logs alertmanager-user-workload-0 -c al
 
 ## 14 Verify, and reset between demos
 
-Check the demo against its acceptance criteria at any time after a build (about ten minutes):
+Check the demo against its acceptance criteria at any time after a build (about twenty minutes):
 
 ```bash
 ansible-navigator run verify.yml
@@ -528,6 +574,7 @@ It raises incidents as `svc-monitoring`, as the integration will, and reads the 
 | V7 | A test card number, an email address and a token planted in the log are found in neither the work note, the MLflow trace nor any record of the incident's AAP workflow |
 | V8 | The superseded runbook, the restricted one (and its marker phrase) and another service's resolution reach neither the note nor the trace |
 | V9 | The time from incident to note and the tokens used are reported, not judged; fails only past 10 minutes |
+| V10 | Scenario S4 (DD36), as in phase 08: the demo control's month-end batch fills `payments-db`'s volume and the alert fires; the incident goes to ACME Database Operations; the note carries the database diagnostic's evidence and the documented fix from KB-RB-026 or KB-RS-037, and no job; the runbook's fix clears the alert; the scenario is re-armed afterwards, so it can be run again by hand. `-e verify_s4=false` skips it |
 
 ### Scenario S6: the knowledge loop
 
@@ -553,9 +600,9 @@ Phase 08 proves the first half as far as the pull request, then closes it; `-e w
 
 V6 to V9 run payments-notify's memory fault with the planted lines (scenario `planted`) on a fresh pod, so they take about five minutes and leave one real incident open, which the report names; `-e verify_trust=false` skips them. They need phases 07 and 08 from the same commit: the redaction is in the diagnostics (DD28) and the scenario in payments-notify.
 
-V5 stops the enrichment service for a minute or two and always starts it again, and V6 to V9 restart payments-notify, so do not run `verify.yml` in the middle of a demo. Its incidents are kept so you can show their notes in ServiceNow; add `-e verify_cleanup=true` to delete them instead.
+V5 stops the enrichment service for a minute or two and always starts it again, V6 to V9 restart payments-notify, and V10 fills and fixes the ledger's volume, so do not run `verify.yml` in the middle of a demo. Its incidents are kept so you can show their notes in ServiceNow; add `-e verify_cleanup=true` to delete them instead.
 
-Before a demo, close the incidents earlier runs left open:
+Before a demo, and between audiences, reset. It is also the point to start a hands-on session from: when it finishes, everything is built and stocked and nothing is running.
 
 ```bash
 ansible-navigator run reset.yml
@@ -563,9 +610,9 @@ ansible-navigator run reset.yml
 
 Before a new demo, add `-e demo_reset_knowledge=true`, so what the last demo's knowledge loop learned is removed too (S6). If the demo environment has expired and you are about to build a new one, run it with `-e demo_reset_cluster=false` first: it closes the old incidents in the PDI, which outlives the environment, and tidies GitHub, without touching the cluster.
 
-It first restarts `payments-notify` with a new pod and waits until it is ready. The new pod starts without the recurring scenario's marker, so a recurring fault left running is cleared. Then it removes the heap dumps the catalogued job left on the support volume. Then it resolves and closes every open incident `svc-monitoring` raised in the on-call group, with a close note saying the reset closed it, and deletes anything the build checks left behind. Nothing else in the PDI or the cluster is touched.
+It first restarts `payments-notify` with a new pod and waits until it is ready. The new pod starts without the recurring scenario's marker, so a recurring fault left running is cleared. Then it removes the heap dumps the catalogued job left on the support volume, and re-arms S4: it clears the ledger's month-end rows, puts the slot `ledger_export` back if a presenter dropped it, and re-dates the retiring change. Then it resolves and closes every open incident `svc-monitoring` raised in the demo's groups, ACME Payments On-call and ACME Database Operations, with a close note saying the reset closed it, and deletes anything the build checks left behind.
 
-An alert can keep firing for a few minutes after the reset, such as the OOMKilled alert, which lasts five minutes after a kill. The integration stand-in recognises it as already recorded on the incident the reset closed, so it does not raise a new one; only a new fault does.
+Last, it waits for the alerts in `demo-payments` to clear (the OOMKilled alert lasts five minutes after a kill, so this can take that long), closes anything raised meanwhile, and checks that nothing is running: no open demo incidents, no alerts firing, `payments-notify` ready with no restarts, and `payments-db` ready and re-armed. It ends by saying what is ready, with AAP's address, the demo control, the command for `acme.oncall`'s password, what happened to approved knowledge, and the scenario order. If something is still running, it says what and stops: run it again a few minutes later. Nothing else in the PDI or the cluster is touched.
 
 ## Finish your session
 

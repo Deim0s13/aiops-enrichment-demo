@@ -51,6 +51,8 @@ servicenow_fields:
 # Configuration items (CIs) the service map names, keyed by name with a description. The playbook
 # passes demo_service_map; each CI is an application supported by the on-call group.
 servicenow_configuration_items: {}
+# Further groups whose incidents qualify for enrichment (DD36), each with a name and description.
+servicenow_other_groups: []
 servicenow_ci_class: cmdb_ci_appl
 
 # One custom role per identity. It marks what the identity is for: the guards below apply to

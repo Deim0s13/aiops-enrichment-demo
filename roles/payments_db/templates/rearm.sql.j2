@@ -1,0 +1,11 @@
+-- Re-arms scenario S4 (DD36), as the administrator, connected to the {{ payments_db_database }} database:
+-- clears the month-end batch's rows and puts back the slot the decommissioned export left behind, so
+-- the next batch fills the volume again. Run by phase 08, verify.yml and reset.yml.
+TRUNCATE public.month_end_entries;
+SELECT format('SELECT pg_create_logical_replication_slot(%L, %L)', '{{ payments_db_slot }}', 'pgoutput')
+  WHERE NOT EXISTS (SELECT FROM pg_replication_slots WHERE slot_name = '{{ payments_db_slot }}')\gexec
+CHECKPOINT;
+SELECT pg_switch_wal();
+CHECKPOINT;
+SELECT slot_name, active, pg_size_pretty(public.storage_used_bytes()) AS storage_used
+  FROM pg_replication_slots WHERE slot_name = '{{ payments_db_slot }}';

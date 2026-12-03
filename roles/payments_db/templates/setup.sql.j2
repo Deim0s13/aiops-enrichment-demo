@@ -1,0 +1,64 @@
+-- payments-db (DD36), run by phase 08 as the administrator, connected to the {{ payments_db_database }} database.
+-- Idempotent. Passwords arrive as psql variables from the Job's environment, never in this file.
+
+-- The month-end batch's table, owned by the application's own user.
+CREATE TABLE IF NOT EXISTS public.month_end_entries (
+  id         bigserial PRIMARY KEY,
+  booked_at  timestamptz NOT NULL DEFAULT now(),
+  account    text NOT NULL,
+  amount     numeric(14, 2) NOT NULL,
+  narrative  text NOT NULL
+);
+ALTER TABLE public.month_end_entries OWNER TO {{ payments_db_database }};
+-- Vacuuming a freshly loaded table writes more log, which the slot would also hold; a staging table
+-- emptied after each month end is often left out of autovacuum, and here it keeps the batch's effect
+-- predictable.
+ALTER TABLE public.month_end_entries SET (autovacuum_enabled = false);
+
+-- The database diagnostic's account: pg_monitor only, which reads statistics, settings, slots and
+-- the write-ahead log directory, and nothing in the ledger's tables.
+SELECT 'CREATE ROLE aiops_diag LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'aiops_diag')\gexec
+ALTER ROLE aiops_diag WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'diag_pw';
+GRANT pg_monitor TO aiops_diag;
+GRANT CONNECT ON DATABASE {{ payments_db_database }} TO aiops_diag;
+
+-- The demo control's batch account: it may add month-end rows and run the batch, and nothing else.
+SELECT 'CREATE ROLE ledger_batch LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ledger_batch')\gexec
+ALTER ROLE ledger_batch WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'batch_pw';
+GRANT CONNECT ON DATABASE {{ payments_db_database }} TO ledger_batch;
+GRANT USAGE ON SCHEMA public TO ledger_batch;
+GRANT INSERT ON public.month_end_entries TO ledger_batch;
+GRANT USAGE ON SEQUENCE public.month_end_entries_id_seq TO ledger_batch;
+
+-- How much of the volume the database and its write-ahead log take. Reading the WAL directory needs
+-- pg_monitor, so the batch account calls this function, which runs as its owner, the administrator.
+CREATE OR REPLACE FUNCTION public.storage_used_bytes() RETURNS bigint
+  LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog AS $$
+    SELECT (SELECT coalesce(sum(pg_database_size(datname)), 0) FROM pg_database)::bigint
+         + (SELECT coalesce(sum(size), 0) FROM pg_ls_waldir())::bigint
+  $$;
+REVOKE ALL ON FUNCTION public.storage_used_bytes() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.storage_used_bytes() TO ledger_batch, aiops_diag;
+
+-- The month-end batch: adds entries in chunks, committing each, until the database and its log take
+-- target_bytes, or max_chunks have been added. CALL it in autocommit mode. A procedure that commits may
+-- not set its own search_path, so every name is qualified.
+CREATE OR REPLACE PROCEDURE public.run_month_end_batch(target_bytes bigint, chunk_rows integer DEFAULT 20000,
+                                                       max_chunks integer DEFAULT 400)
+  LANGUAGE plpgsql AS $$
+  DECLARE
+    chunks integer := 0;
+  BEGIN
+    WHILE public.storage_used_bytes() < target_bytes AND chunks < max_chunks LOOP
+      INSERT INTO public.month_end_entries (account, amount, narrative)
+        SELECT 'ACC-' || lpad((g % 100000)::text, 6, '0'), round((random() * 5000)::numeric, 2),
+               'Month-end settlement ' || g || ' ' || repeat(md5(g::text), 28)
+        FROM generate_series(1, chunk_rows) AS g;
+      COMMIT;
+      chunks := chunks + 1;
+    END LOOP;
+  END
+  $$;
+ALTER PROCEDURE public.run_month_end_batch(bigint, integer, integer) OWNER TO {{ payments_db_database }};
+REVOKE ALL ON PROCEDURE public.run_month_end_batch(bigint, integer, integer) FROM PUBLIC;
+GRANT EXECUTE ON PROCEDURE public.run_month_end_batch(bigint, integer, integer) TO ledger_batch;

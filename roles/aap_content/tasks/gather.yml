@@ -24,6 +24,8 @@
     - { api_version: v1, kind: Secret, name: "{{ aap_content_github_stream_secret }}" }
     - { api_version: v1, kind: Secret, name: "{{ aap_content_automation_servicenow_secret }}" }
     - { api_version: v1, kind: Secret, name: "{{ aap_content_engineer_user_secret }}" }
+    - { api_version: v1, kind: Secret, name: "{{ aap_content_db_diag_secret }}" }
+    - { api_version: v1, kind: Secret, name: "{{ aap_content_db_batch_secret }}" }
   loop_control:
     label: "{{ item.kind }} {{ item.name }}"
   register: aap_content_read
@@ -36,7 +38,8 @@
   ansible.builtin.set_fact:
     aap_content_found: >-
       {{ dict(['route', 'admin', 'stream', 'servicenow', 'eda_user', 'event_stream', 'enrichment', 'service_ca',
-          'monitoring', 'integration_user', 'alert_stream', 'github_stream', 'automation', 'engineer_user']
+          'monitoring', 'integration_user', 'alert_stream', 'github_stream', 'automation', 'engineer_user',
+          'db_diag', 'db_batch']
          | zip(aap_content_read.results | map(attribute='resources') | map('first') | map('default', {}, true))) }}
   no_log: true
 
@@ -83,6 +86,15 @@
     aap_content_engineer_password_new: "{{ aap_content_found.engineer_user | length == 0 }}"
     aap_content_engineer_password: >-
       {{ (aap_content_found.engineer_user.data.password | b64decode) if aap_content_found.engineer_user
+         else lookup('ansible.builtin.password', '/dev/null', length=aap_content_secret_length, chars=['ascii_letters', 'digits']) }}
+    # DD36: AAP's two accounts on payments-db, which phase 08 creates in the database with these passwords.
+    aap_content_db_diag_password_new: "{{ aap_content_found.db_diag | length == 0 }}"
+    aap_content_db_diag_password: >-
+      {{ (aap_content_found.db_diag.data.password | b64decode) if aap_content_found.db_diag
+         else lookup('ansible.builtin.password', '/dev/null', length=aap_content_secret_length, chars=['ascii_letters', 'digits']) }}
+    aap_content_db_batch_password_new: "{{ aap_content_found.db_batch | length == 0 }}"
+    aap_content_db_batch_password: >-
+      {{ (aap_content_found.db_batch.data.password | b64decode) if aap_content_found.db_batch
          else lookup('ansible.builtin.password', '/dev/null', length=aap_content_secret_length, chars=['ascii_letters', 'digits']) }}
     # Reuse the generated secrets if the cluster has them; otherwise make new ones.
     aap_content_eda_password_new: "{{ aap_content_found.eda_user | length == 0 }}"
@@ -196,6 +208,18 @@
       data:
         username: "{{ aap_content_engineer_user }}"
         password: "{{ aap_content_engineer_password }}"
+    - name: "{{ aap_content_db_diag_secret }}"
+      component: payments-db-identity
+      new: "{{ aap_content_db_diag_password_new }}"
+      data:
+        username: aiops_diag
+        password: "{{ aap_content_db_diag_password }}"
+    - name: "{{ aap_content_db_batch_secret }}"
+      component: payments-db-identity
+      new: "{{ aap_content_db_batch_password_new }}"
+      data:
+        username: ledger_batch
+        password: "{{ aap_content_db_batch_password }}"
   loop_control:
     label: "{{ item.name }}"
   when: item.new | bool

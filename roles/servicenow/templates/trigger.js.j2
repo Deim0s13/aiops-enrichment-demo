@@ -4,7 +4,7 @@
 // and AAP does not lose the incident (design 5.5); the workflow is idempotent, so a post that did
 // arrive twice changes nothing. Managed by the aiops-enrichment-demo build.
 (function executeRule(current, previous) {
-    var qualifies = current.getValue('assignment_group') == '{{ servicenow_ids.group }}'
+    var qualifies = {{ servicenow_enrichment_group_ids | to_json }}.indexOf(String(current.getValue('assignment_group'))) >= 0
         && current.getValue('category') == '{{ servicenow_trigger_category }}'
         && {{ servicenow_trigger_priorities | to_json }}.indexOf(String(current.getValue('priority'))) >= 0
         && gs.nil(current.getValue('u_ai_enrichment_state'));

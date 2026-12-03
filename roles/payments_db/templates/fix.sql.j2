@@ -1,0 +1,10 @@
+-- The runbook's fix (KB-RB-026), as the database administrator would apply it once the slot's owner
+-- has confirmed its consumer is gone: drop the inactive slot, then checkpoint so PostgreSQL removes
+-- the write-ahead log it no longer needs. The month-end rows are real data and stay. Run by the S4
+-- check, which re-arms afterwards.
+SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots
+  WHERE slot_name = '{{ payments_db_slot }}' AND NOT active;
+CHECKPOINT;
+SELECT pg_switch_wal();
+CHECKPOINT;
+SELECT pg_size_pretty(public.storage_used_bytes()) AS storage_used;

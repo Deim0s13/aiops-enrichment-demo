@@ -49,6 +49,11 @@ argument_specs:
         type: str
         required: true
         description: Address of payments-notify inside the cluster, for the fault trigger job template.
+      aap_content_fault_database:
+        type: dict
+        description: >-
+          Where the demo control's month-end batch runs (host, port, name) and batch_bytes, how much the ledger takes
+          when it stops (DD36).
       aap_content_ee_stream:
         type: str
         required: true

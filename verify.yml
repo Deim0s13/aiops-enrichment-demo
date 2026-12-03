@@ -3,8 +3,9 @@
 #   ansible-navigator run verify.yml
 # Raises incidents as svc-monitoring and reads the outcome back from ServiceNow. V5 stops the
 # enrichment service for a minute or two and always starts it again, and V6 to V9 restart payments-notify
-# and run its memory fault with planted log lines: do not run it mid-demo. Takes about ten minutes;
-# -e verify_trust=false skips V6 to V9.
+# and run its memory fault with planted log lines, and V10 runs the payments ledger's month-end batch,
+# fixes it and re-arms it: do not run it mid-demo. Takes about twenty minutes; -e verify_trust=false
+# skips V6 to V9, and -e verify_s4=false skips V10.
 # The incidents are kept for review, and reset.yml closes them; -e verify_cleanup=true deletes them.
 
 - name: Verify the demo against its acceptance criteria
@@ -44,3 +45,8 @@
         verify_enrichment_namespace: "{{ demo_namespaces.enrichment }}"
         verify_workload_namespace: "{{ demo_namespaces.workload }}"
         verify_validate_certs: "{{ demo_cluster_validate_certs }}"
+        verify_payments_db:
+          image: "{{ demo_images.postgresql }}"
+          support_group: "{{ demo_service_map['payments-db'].support_group }}"
+          alert_ratio: "{{ demo_payments_db.alert_ratio }}"
+          slot: "{{ demo_payments_db.slot }}"

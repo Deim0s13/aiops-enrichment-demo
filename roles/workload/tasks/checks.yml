@@ -296,7 +296,7 @@
       - check: the AI trigger enriches the incident
         passed: "{{ inc.u_ai_enrichment_state | default('') in ['complete', 'insufficient_evidence'] }}"
         detail: "enrichment state {{ inc.u_ai_enrichment_state | default('', true) or 'empty' }}"
-      - check: the work note carries evidence from all four diagnostics
+      - check: the work note carries evidence from the four diagnostics that apply to it
         passed: "{{ ['EV-POD-01', 'EV-MET-01', 'EV-CHG-01', 'EV-LOG-01'] | reject('in', note) | list | length == 0 }}"
         detail: >-
           {{ (['EV-POD-01', 'EV-MET-01', 'EV-CHG-01', 'EV-LOG-01'] | select('in', note) | list | join(', ') or 'none') ~ ' found'

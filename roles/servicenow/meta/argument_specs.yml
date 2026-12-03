@@ -12,6 +12,10 @@ argument_specs:
         type: str
         required: true
         description: Name of the on-call assignment group the trigger matches.
+      servicenow_other_groups:
+        type: list
+        elements: dict
+        description: Further groups whose incidents also qualify for enrichment, each with a name and description (DD36).
       servicenow_secret_namespace:
         type: str
         required: true
@@ -24,7 +28,9 @@ argument_specs:
           - The monitoring guard protects the ai_enrichment group.
       servicenow_configuration_items:
         type: dict
-        description: Configuration items to create, keyed by name, each with a description (the service map).
+        description: >-
+          Configuration items to create, keyed by name, each with a description and optionally a support_group, one of
+          servicenow_other_groups (the service map).
       servicenow_ci_class:
         type: str
         description: CMDB table the configuration items are created in.
@@ -92,6 +98,10 @@ argument_specs:
         type: str
         required: true
         description: Name of the on-call assignment group the trigger matches.
+      servicenow_other_groups:
+        type: list
+        elements: dict
+        description: Further groups whose incidents also qualify for enrichment, each with a name and description (DD36).
       servicenow_trigger_category:
         type: str
         required: true

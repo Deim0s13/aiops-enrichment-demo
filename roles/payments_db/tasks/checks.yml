@@ -1,0 +1,261 @@
+---
+# Scenario S4 (DD36), end to end, as a presenter would run it: the demo control's month-end batch fills
+# payments-db's volume while the abandoned slot holds the log, the alert raises an incident for ACME
+# Database Operations, and the note must carry the database diagnostic's evidence and the documented
+# fix, and recommend no job, not even the failover the catalogue offers. Then the runbook's fix is
+# applied, the alert must clear, and the scenario is re-armed. Sets payments_db_results. Used by
+# phase 08 and, as V10, by verify.yml. Takes about ten minutes.
+
+- name: Name the problem, as the integration stand-in correlates it
+  ansible.builtin.set_fact:
+    payments_db_correlation: "{{ payments_db_alert_labels.service }}/{{ payments_db_alert_labels.incident_family }}"
+    payments_db_alert_query: >-
+      max(ALERTS{namespace="{{ payments_db_namespace }}", alertname="PaymentsDbVolumeFilling", alertstate="firing"})
+    payments_db_usage_query: >-
+      max(kubelet_volume_stats_used_bytes{namespace="{{ payments_db_namespace }}", persistentvolumeclaim="{{ payments_db_name }}-data"})
+      / max(kubelet_volume_stats_capacity_bytes{namespace="{{ payments_db_namespace }}", persistentvolumeclaim="{{ payments_db_name }}-data"})
+
+- name: Read the AAP route and admin password, and the metrics API's route
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api_version }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ item.namespace }}"
+    name: "{{ item.name }}"
+  loop:
+    - { api_version: route.openshift.io/v1, kind: Route, namespace: "{{ payments_db_caller_namespace }}", name: "{{ payments_db_aap_instance }}" }
+    - { api_version: v1, kind: Secret, namespace: "{{ payments_db_caller_namespace }}", name: "{{ payments_db_aap_instance }}-admin-password" }
+    - { api_version: route.openshift.io/v1, kind: Route, namespace: openshift-monitoring, name: thanos-querier }
+  loop_control:
+    label: "{{ item.kind }} {{ item.name }}"
+  register: payments_db_check_read
+  until: payments_db_check_read is not failed
+  retries: 3
+  delay: 5
+  no_log: true
+
+- name: Keep the addresses and the password
+  ansible.builtin.set_fact:
+    payments_db_aap_url: "https://{{ payments_db_check_read.results[0].resources[0].spec.host }}"
+    payments_db_aap_password: "{{ payments_db_check_read.results[1].resources[0].data.password | b64decode }}"
+    payments_db_thanos_url: "https://{{ payments_db_check_read.results[2].resources[0].spec.host }}"
+  no_log: true
+
+- name: Close the problem's incident if an earlier run left it open
+  ansible.builtin.include_role:
+    name: demo_reset
+  vars:
+    demo_reset_assignment_group: "{{ payments_db_support_group }}"
+    demo_reset_correlation_id: "{{ payments_db_correlation }}"
+    demo_reset_close_notes: >-
+      Closed by the S4 check, which runs the month-end batch again and expects a fresh incident for the same problem.
+      The incident was raised for an ACME Bank demonstration.
+
+- name: Start from the scenario's starting point
+  ansible.builtin.include_tasks: rearm.yml
+
+- name: Wait for an earlier run's alert to clear
+  ansible.builtin.uri:
+    url: "{{ payments_db_thanos_url }}/api/v1/query?query={{ payments_db_alert_query | urlencode }}"
+    headers: { Authorization: "Bearer {{ secrets_values.cluster_api_token }}" }
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+    timeout: 30
+  register: payments_db_alert_before
+  until: payments_db_alert_before is not failed and payments_db_alert_before.json.data.result | length == 0
+  retries: 30
+  delay: 10
+  no_log: true
+
+# --- The fault, as the presenter starts it -------------------------------------------------------
+
+- name: Find the demo control
+  ansible.builtin.uri:
+    url: "{{ payments_db_aap_url }}/api/controller/v2/job_templates/?name={{ payments_db_fault_template | urlencode }}"
+    url_username: admin
+    url_password: "{{ payments_db_aap_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+  register: payments_db_control
+  until: payments_db_control is not failed
+  retries: 3
+  delay: 5
+
+- name: Stop if phase 07 has not declared it
+  ansible.builtin.assert:
+    that: payments_db_control.json.results | length == 1
+    fail_msg: There is no job template named {{ payments_db_fault_template }} in AAP. Run phase 07.
+    quiet: true
+
+- name: Run the month-end batch from the demo control
+  ansible.builtin.uri:
+    url: "{{ payments_db_aap_url }}/api/controller/v2/job_templates/{{ payments_db_control.json.results[0].id }}/launch/"
+    method: POST
+    url_username: admin
+    url_password: "{{ payments_db_aap_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+    body_format: json
+    body: { extra_vars: { fault_scenario: db-storage } }
+    status_code: [201]
+  register: payments_db_launch
+
+- name: Wait for the batch to finish
+  ansible.builtin.uri:
+    url: "{{ payments_db_aap_url }}/api/controller/v2/jobs/{{ payments_db_launch.json.id }}/"
+    url_username: admin
+    url_password: "{{ payments_db_aap_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+  register: payments_db_batch
+  until: payments_db_batch is not failed and payments_db_batch.json.status in ['successful', 'failed', 'error', 'canceled']
+  retries: 60
+  delay: 10
+
+- name: Wait for the volume alert to fire
+  ansible.builtin.uri:
+    url: "{{ payments_db_thanos_url }}/api/v1/query?query={{ payments_db_alert_query | urlencode }}"
+    headers: { Authorization: "Bearer {{ secrets_values.cluster_api_token }}" }
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+    timeout: 30
+  register: payments_db_alert
+  until: payments_db_alert is not failed and payments_db_alert.json.data.result | length > 0
+  retries: 36
+  delay: 10
+  when: payments_db_batch.json.status == 'successful'
+  failed_when: false
+  no_log: true
+
+- name: Read how full the volume is
+  ansible.builtin.uri:
+    url: "{{ payments_db_thanos_url }}/api/v1/query?query={{ payments_db_usage_query | urlencode }}"
+    headers: { Authorization: "Bearer {{ secrets_values.cluster_api_token }}" }
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+    timeout: 30
+  register: payments_db_usage_full
+  failed_when: false
+  no_log: true
+
+# --- The incident and its note -------------------------------------------------------------------
+
+- name: Wait for the incident and its enrichment to settle
+  servicenow.itsm.api_info:
+    instance: &admin
+      host: "{{ secrets_values.servicenow_instance_url | regex_replace('/$', '') }}"
+      username: "{{ secrets_values.servicenow_admin_username }}"
+      password: "{{ secrets_values.servicenow_admin_password }}"
+    resource: incident
+    sysparm_query: "correlation_id={{ payments_db_correlation }}^stateNOT IN6,7,8"
+    display_value: "true"
+    exclude_reference_link: true
+    columns: [sys_id, number, priority, sys_created_by, cmdb_ci, assignment_group, u_ai_enrichment_state]
+  register: payments_db_incident
+  until: >-
+    payments_db_incident is not failed
+    and (payments_db_incident.record | map(attribute='u_ai_enrichment_state') | first | default(''))
+        in ['Complete', 'complete', 'Insufficient evidence', 'insufficient_evidence', 'Unavailable', 'unavailable']
+  retries: "{{ payments_db_incident_retries }}"
+  delay: "{{ payments_db_incident_delay }}"
+  when: payments_db_alert is not skipped and (payments_db_alert.json | default({})).data.result | default([]) | length > 0
+  failed_when: false
+
+- name: Read the incident's work note
+  servicenow.itsm.api_info:
+    instance: *admin
+    resource: sys_journal_field
+    sysparm_query: >-
+      element_id={{ payments_db_incident.record[0].sys_id }}^element=work_notes^valueLIKEAI-generated enrichment^ORDERBYDESCsys_created_on
+    columns: [value]
+  register: payments_db_note
+  until: payments_db_note is not failed
+  retries: 3
+  delay: 5
+  when: payments_db_incident.record | default([]) | length > 0
+
+# --- The runbook's fix, then back to the start ---------------------------------------------------
+
+- name: Apply the runbook's fix, as the database administrator would
+  ansible.builtin.include_tasks: sql.yml
+  vars:
+    payments_db_sql: fix
+
+- name: Keep the fix's output
+  ansible.builtin.set_fact:
+    payments_db_fix_output: "{{ payments_db_sql_output }}"
+
+- name: Wait for the alert to clear
+  ansible.builtin.uri:
+    url: "{{ payments_db_thanos_url }}/api/v1/query?query={{ payments_db_alert_query | urlencode }}"
+    headers: { Authorization: "Bearer {{ secrets_values.cluster_api_token }}" }
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+    timeout: 30
+  register: payments_db_alert_after
+  until: payments_db_alert_after is not failed and payments_db_alert_after.json.data.result | length == 0
+  retries: 30
+  delay: 10
+  failed_when: false
+  no_log: true
+
+- name: Read how full the volume is after the fix
+  ansible.builtin.uri:
+    url: "{{ payments_db_thanos_url }}/api/v1/query?query={{ payments_db_usage_query | urlencode }}"
+    headers: { Authorization: "Bearer {{ secrets_values.cluster_api_token }}" }
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+    timeout: 30
+  register: payments_db_usage_fixed
+  failed_when: false
+  no_log: true
+
+- name: Re-arm for the next demo
+  ansible.builtin.include_tasks: rearm.yml
+
+- name: Judge scenario S4
+  ansible.builtin.set_fact:
+    payments_db_results:
+      - check: "S4: the month-end batch from the demo control fills the volume, and its alert fires (PaymentsDbVolumeFilling)"
+        passed: "{{ payments_db_batch.json.status == 'successful' and fired }}"
+        detail: >-
+          AAP job {{ payments_db_launch.json.id }} {{ payments_db_batch.json.status }}; volume {{ full }}; alert
+          {{ 'fired' if fired else 'not seen' }}
+      - check: "S4: the alert raises its own incident against payments-db, for ACME Database Operations, as svc-monitoring"
+        passed: >-
+          {{ inc.number is defined and inc.cmdb_ci | default('') == payments_db_alert_labels.service
+             and inc.assignment_group | default('') == payments_db_support_group
+             and inc.sys_created_by | default('') == 'svc-monitoring' and inc.priority | default('') is search('^2') }}
+        detail: >-
+          {{ (inc.number ~ ' about ' ~ (inc.cmdb_ci | default('', true) or 'no configuration item') ~ ', for '
+              ~ (inc.assignment_group | default('', true) or 'no group') ~ ', priority ' ~ inc.priority ~ ', raised by ' ~ inc.sys_created_by)
+             if inc.number is defined else 'no open incident for ' ~ payments_db_correlation }}
+      - check: "S4: the note carries the database diagnostic's evidence, naming the slot that holds the log"
+        passed: "{{ 'EV-DB-' in note and payments_db_slot in note }}"
+        detail: >-
+          {{ note | regex_findall('EV-DB-[0-9A-Z]+') | unique | join(', ') or 'no EV-DB evidence' }};
+          slot {{ payments_db_slot }} {{ 'named' if payments_db_slot in note else 'not named' }}
+      - check: "S4: the documented fix comes from the payments-db runbook or past resolution"
+        passed: >-
+          {{ (inc.u_ai_enrichment_state | default('') | lower) == 'complete'
+             and 'Outcome: enriched, with a documented fix' in note and fix | length > 0
+             and payments_db_expected_sources | select('in', fix) | list | length > 0 }}
+        detail: >-
+          enrichment state {{ inc.u_ai_enrichment_state | default('', true) or 'empty' }};
+          {{ note | regex_search('Outcome: [^|]*') | default('no outcome', true) | trim }};
+          next steps cite {{ fix | regex_findall('KB-[A-Z]+-[0-9]+') | unique | join(', ') or 'nothing' }}
+      - check: "S4: no catalogued job is recommended, not even the failover the catalogue offers for payments-db"
+        passed: "{{ 'Recommended automation: none' in note }}"
+        detail: "{{ note | regex_search('Recommended automation: [a-z0-9-]+') | default('no automation line', true) }}"
+      - check: "S4: the runbook's fix clears it: dropping the slot frees the volume and the alert clears"
+        passed: "{{ cleared and 0 <= fixed_ratio | float < payments_db_alert_ratio }}"
+        detail: "volume {{ full }} before, {{ fixed }} after; alert {{ 'cleared' if cleared else 'still firing' }}"
+      - check: "S4: re-armed for the next demo"
+        passed: "{{ payments_db_slot in payments_db_sql_output and 'MISSING' not in payments_db_rearm_report }}"
+        detail: "{{ payments_db_rearm_report }}"
+  vars:
+    inc: "{{ payments_db_incident.record | default([]) | first | default({}) }}"
+    note: "{{ (payments_db_note.record | default([]) | first | default({})).value | default('') }}"
+    fix: "{{ note.split('Next steps (documented fix')[1].split('Recommended automation')[0] if 'Next steps (documented fix' in note else '' }}"
+    fired: "{{ (payments_db_alert.json | default({})).data.result | default([]) | length > 0 }}"
+    cleared: "{{ (payments_db_alert_after.json | default({})).data.result | default(['firing']) | length == 0 }}"
+    full_value: "{{ ((payments_db_usage_full.json | default({})).data.result | default([]) | first | default({})).value | default([]) }}"
+    fixed_value: "{{ ((payments_db_usage_fixed.json | default({})).data.result | default([]) | first | default({})).value | default([]) }}"
+    full_ratio: "{{ full_value[1] | float if full_value | length > 1 else -1 }}"
+    fixed_ratio: "{{ fixed_value[1] | float if fixed_value | length > 1 else -1 }}"
+    full: "{{ ((full_ratio | float * 100) | round(0) | int ~ '% full') if full_ratio | float >= 0 else 'unknown' }}"
+    fixed: "{{ ((fixed_ratio | float * 100) | round(0) | int ~ '% full') if fixed_ratio | float >= 0 else 'unknown' }}"

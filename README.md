@@ -4,14 +4,14 @@ A reproducible demonstration of AI-assisted incident enrichment using Red Hat An
 
 The whole environment is built and configured with Ansible playbooks, so it can be rebuilt from an empty cluster whenever a demo environment expires.
 
-> **Status:** milestones M1 to M4 are complete: the build, the trigger, read-only diagnostics, retrieval from an approved knowledge index, the model call through a gateway, citation checks, tracing, and the first half of the knowledge loop, all proved on a cluster. The knowledge loop's index refresh after a merge (M4.12) is written and not yet run on a cluster. M5 is under way: level 2, the catalogued job the work note links to and the on-call engineer launches (DD35), is proved on a cluster. A second incident family (M5.3) and demo readiness (M6) follow. [The implementation plan](docs/implementation-plan.md) has the detail.
+> **Status:** milestones M1 to M4 are complete: the build, the trigger, read-only diagnostics, retrieval from an approved knowledge index, the model call through a gateway, citation checks, tracing, and the first half of the knowledge loop, all proved on a cluster. The knowledge loop's index refresh after a merge (M4.12) is written and not yet run on a cluster. M5 is under way: level 2, the catalogued job the work note links to and the on-call engineer launches (DD35), is proved on a cluster. A second incident family, the payments ledger database filling with log held by an abandoned replication slot (M5.3 to M5.6, DD36), is written and not yet run on a cluster. Demo readiness (M6) follows. [The implementation plan](docs/implementation-plan.md) has the detail.
 
 ## How it works
 
 1. A fault in `payments-notify`, a small Java service, fires an alert in OpenShift's user workload monitoring.
 2. Alertmanager posts the alert to Event-Driven Ansible. A stand-in for the bank's monitoring integration, with its own identities, raises one ServiceNow incident per service and problem.
 3. A ServiceNow business rule posts qualifying incidents to a second EDA event stream, which launches the enrichment workflow in AAP.
-4. Four read-only diagnostics gather evidence in parallel: pod status, metrics, recent changes and logs. They run as a service account that can only read.
+4. Read-only diagnostics gather evidence in parallel: pod status, metrics, recent changes and logs, and for a database, its replication slots and write-ahead log. They run as identities that can only read.
 5. The enrichment service retrieves approved passages for the service and its running version from a pgvector knowledge index, asks a self-hosted model (Qwen3 8B on OpenShift AI, through its Models-as-a-Service gateway) for an answer in a fixed schema, checks every claim against what it cites, and records the call as a trace in MLflow.
 6. The workflow writes the work note back to the incident as an identity that can only add notes and set the enrichment fields. If anything fails, the incident gets an "enrichment unavailable" note and carries on as normal.
 7. Where the catalogue has a job for the problem, the note links to it in AAP. Only the on-call engineer's account can launch it, and the job checks the incident and the pod before it acts (level 2).
@@ -26,7 +26,7 @@ The model proposes; deterministic controls authorise. Every identity in the flow
 | S1 Value | A memory fault that keeps recurring raises an incident, and a cited work note with the documented fix and a link to the catalogued job appears within minutes. The engineer launches the job, which takes a heap dump and replaces the pod, and the service stays up |
 | S2 Trust | A fault with no runbook, provider throttling, produces "no documented fix" and no job. Fixes researched in the provider's public documentation are given with their citations, labelled as not approved by ACME |
 | S3 Failure handling | With the model gateway key revoked, incident handling carries on untouched, and "enrichment unavailable" is recorded on the incident |
-| S4 Scaling | A second incident family is added with new Ansible content and runbooks only (M5.3) |
+| S4 Scaling | A second incident family, added with new Ansible content and knowledge only: the payments ledger database's volume fills while an abandoned replication slot holds its log. The incident goes to the database team, and the note gives the runbook's fix, which stays a person's decision, and no job |
 | S5 Traceability | Any work note can be followed to its model trace, prompt version, sources and AAP job |
 | S6 The knowledge loop | The engineer's resolution notes become a pull request that a person approves; the next S2 incident uses the approved fix |
 

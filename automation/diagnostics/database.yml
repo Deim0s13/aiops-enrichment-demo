@@ -1,0 +1,17 @@
+---
+# Diagnostic (flow step 3, design 5.2, DD36): a PostgreSQL database's replication slots, write-ahead log,
+# sizes and settings. Read-only, as aiops_diag, which holds pg_monitor only, through the job's
+# PostgreSQL credential; the address comes from the service map. A configuration item without a
+# database in the map gets no evidence from it. Vars from the workflow: cmdb_ci. From the job
+# template: diagnostics_service_map. Publishes diagnostics_evidence_database for the work note step.
+- name: "AI enrichment | Diagnostics: database"
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Run the diagnostic and publish its evidence
+      ansible.builtin.include_role:
+        name: demo.aiops.evidence
+      vars:
+        evidence_diagnostic: database
+        evidence_cmdb_ci: "{{ cmdb_ci | default('') | string }}"
+        evidence_service_map: "{{ diagnostics_service_map }}"

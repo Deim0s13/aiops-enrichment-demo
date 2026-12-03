@@ -2,3 +2,6 @@
 kubernetes
 hvac
 jmespath
+# PostgreSQL's client library, for community.postgresql (DD36). The binary wheel bundles libpq, so the
+# minimal image needs no compiler or PostgreSQL packages.
+psycopg2-binary

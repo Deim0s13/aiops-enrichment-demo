@@ -10,6 +10,9 @@ argument_specs:
         does not change the recommended job or the documented fix; V7 the planted card number, email address and token
         reach neither the note, the MLflow trace nor AAP's job records; V8 superseded, restricted and other services'
         knowledge stays out; V9 the time to the note and the tokens used are recorded. Time is reported, not judged."
+      - "V10, the second incident family (S4, DD36): the demo control's month-end batch fills payments-db's volume, the
+        incident goes to ACME Database Operations with the database diagnostic's evidence and the documented fix and no
+        job; the runbook's fix clears it, and the scenario is re-armed."
       - V5 scales the enrichment service to zero for a minute or two and always restores it, and the trust checks
         restart payments-notify and run its memory fault. Do not run them mid-demo.
     options:
@@ -29,6 +32,12 @@ argument_specs:
         type: str
         required: true
         description: The enrichment service's namespace.
+      verify_s4:
+        type: bool
+        description: Run V10, the second incident family (S4).
+      verify_payments_db:
+        type: dict
+        description: For V10, payments-db's image, support_group, alert_ratio and slot.
       verify_cleanup:
         type: bool
         description: Delete this run's incidents and their emails at the end, instead of keeping them.

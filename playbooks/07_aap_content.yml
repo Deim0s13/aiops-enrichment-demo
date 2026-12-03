@@ -43,6 +43,11 @@
         aap_content_integration_assignment_group: "{{ demo_servicenow.assignment_group }}"
         aap_content_integration_category: "{{ demo_servicenow.category }}"
         aap_content_workload_url: "http://payments-notify.{{ demo_namespaces.workload }}.svc:8080"
+        aap_content_fault_database:
+          host: "{{ demo_service_map['payments-db'].database.host }}"
+          port: "{{ demo_service_map['payments-db'].database.port }}"
+          name: "{{ demo_service_map['payments-db'].database.name }}"
+          batch_bytes: "{{ (demo_payments_db.storage_gib * 1073741824 * demo_payments_db.batch_ratio) | int }}"
 
     - name: Connect ServiceNow to the event stream, and prove it hands-off
       ansible.builtin.include_role:
@@ -50,6 +55,7 @@
         tasks_from: trigger
       vars:
         servicenow_assignment_group: "{{ demo_servicenow.assignment_group }}"
+        servicenow_other_groups: "{{ demo_servicenow.other_groups }}"
         servicenow_trigger_category: "{{ demo_servicenow.category }}"
         servicenow_secret_namespace: "{{ demo_namespaces.aap }}"
 

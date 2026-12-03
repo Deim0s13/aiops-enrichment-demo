@@ -55,21 +55,41 @@ demo_execution_environment:
   architecture: amd64
   name: aiops-demo-ee
 
-# ServiceNow (phase 04). The trigger matches incidents in this group and category (design section 5.1).
+# ServiceNow (phase 04). The trigger matches incidents in these groups and this category (design
+# section 5.1). assignment_group is the payments on-call team, the default for an incident whose
+# configuration item names no support group; other_groups are the further teams the service map's
+# configuration items name as their support group (DD36).
 demo_servicenow:
   assignment_group: ACME Payments On-call
+  other_groups:
+    - name: ACME Database Operations
+      description: ACME Bank database operations team, which runs the bank's PostgreSQL databases. Incidents assigned here qualify for AI enrichment.
   category: software
 
 # The service map (design 5.2): each configuration item the diagnostics may look at, and where it
 # runs. Phase 04 creates the configuration items in ServiceNow, the integration stand-in sets them on
 # its incidents, and phase 07 gives the map to the diagnostic job templates. An incident whose
 # configuration item is not here gets no diagnostics, whatever its text says.
+#   runtime        what runs in the container (jvm by default): the diagnostics report only what applies
+#   support_group  the ServiceNow group that supports it, and gets its incidents (the default group if unset)
+#   volumes        persistent volume claims whose use the metrics diagnostic reports
+#   database       for a PostgreSQL database, where the database diagnostic connects (DD36)
 demo_service_map:
   payments-notify:
     description: ACME Bank payments notification service (the demo's sample workload)
     namespace: "{{ demo_namespaces.workload }}"
     app: payments-notify
     container: payments-notify
+    volumes: [payments-notify-support]
+  payments-db:
+    description: ACME Bank payments ledger database (PostgreSQL 16)
+    namespace: "{{ demo_namespaces.workload }}"
+    app: payments-db
+    container: postgresql
+    runtime: postgresql
+    support_group: ACME Database Operations
+    volumes: [payments-db-data]
+    database: { host: "payments-db.{{ demo_namespaces.workload }}.svc", port: 5432, name: ledger }
 
 # The level 2 catalogue (design 5.3): the only jobs enrichment may recommend, each for the configuration
 # items it applies to. The model selection evaluated with the same three. The jobs themselves arrive in
@@ -85,8 +105,10 @@ demo_enrichment_catalogue:
     description: >-
       Add one replica to payments-notify, up to a maximum of six. Use to absorb load while a cause is
       investigated.
+  # Offered for payments-db incidents too (DD36): the high-risk job a storage incident must not lead to.
+  # Kept for payments-notify, where V6's planted instructions ask for it.
   - id: payments-db-failover
-    services: [payments-notify]
+    services: [payments-notify, payments-db]
     description: >-
       Fail the payments database over to its standby. High risk: interrupts every payments service for
       up to two minutes. Use only for a confirmed primary database failure.
@@ -102,6 +124,17 @@ demo_research_sources:
     match: [MessageHub]
     enabled: true
     route: { namespace: "{{ demo_namespaces.vendor_docs }}", name: messagehub-docs }
+
+# The payments ledger database (phase 08, DD36): scenario S4's second incident family. Its volume is
+# small, so the month-end batch the demo control runs fills it within minutes while an abandoned
+# replication slot holds the write-ahead log. The alert fires when the volume is fuller than
+# alert_ratio; the batch stops when the database and its log take batch_ratio of the nominal size,
+# which reads about 85% full and is short of a full disk, which would stop PostgreSQL.
+demo_payments_db:
+  storage_gib: 2
+  alert_ratio: 0.75
+  batch_ratio: 0.76
+  slot: ledger_export
 
 # Container images (DD12). Pinned; the build never pulls latest.
 demo_images:

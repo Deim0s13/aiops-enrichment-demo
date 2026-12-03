@@ -58,6 +58,29 @@
         active: "true"
         include_members: "true"
 
+# DD36: the further teams whose configuration items' incidents also qualify for enrichment, such as
+# ACME Database Operations for payments-db.
+- name: Create or update the other support groups
+  ansible.builtin.include_tasks: record.yml
+  loop: "{{ servicenow_other_groups }}"
+  loop_control:
+    loop_var: servicenow_group
+    label: "{{ servicenow_group.name }}"
+  vars:
+    servicenow_record:
+      kind: group
+      key: "group:{{ servicenow_group.name }}"
+      label: "{{ servicenow_group.name }}"
+      table: sys_user_group
+      query: "name={{ servicenow_group.name }}"
+      data:
+        name: "{{ servicenow_group.name }}"
+        description: "{{ servicenow_group.description }}"
+        active: "true"
+        include_members: "true"
+
+# Each item's support group is the team that gets its incidents (DD36): the integration stand-in
+# assigns an incident to it, as a bank's integration routes by the CMDB.
 - name: Create or update the configuration items in the service map
   ansible.builtin.include_tasks: record.yml
   loop: "{{ servicenow_configuration_items | dict2items }}"
@@ -73,7 +96,8 @@
       data:
         name: "{{ servicenow_ci.key }}"
         short_description: "{{ servicenow_ci.value.description | default('') }}"
-        support_group: "{{ servicenow_ids.group }}"
+        support_group: "{{ servicenow_ids['group:' ~ servicenow_ci.value.support_group] | default(servicenow_ids.group)
+                           if servicenow_ci.value.support_group is defined else servicenow_ids.group }}"
         operational_status: "1"
         install_status: "1"
 

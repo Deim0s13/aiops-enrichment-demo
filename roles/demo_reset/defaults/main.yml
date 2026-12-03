@@ -10,3 +10,10 @@ demo_reset_close_notes: Closed by the demo reset (reset.yml). The incident was r
 demo_reset_close_codes: [Solution provided, Solved (Permanently), Resolved by caller]
 # Leftovers of the build checks, which those checks normally delete themselves.
 demo_reset_check_prefix: ACME build check
+# The quiet check at the end of reset.yml: how long to wait for the workload's alerts to clear. The
+# OOMKilled alert stays firing for five minutes after a kill.
+demo_reset_quiet_retries: 60
+demo_reset_quiet_delay: 10
+demo_reset_fault_template: "Demo | Trigger memory fault"
+demo_reset_s4_state: ""
+demo_reset_knowledge_state: ""

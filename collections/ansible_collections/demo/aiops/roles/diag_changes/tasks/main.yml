@@ -58,8 +58,9 @@
       {%- set _ = out.append({'id': 'EV-CHG-02', 'target': target,
             'fact': 'Running configuration of container ' ~ evidence_target.container ~ ': memory request '
                     ~ (res.requests | default({})).memory | default('none') ~ ', memory limit ' ~ (res.limits | default({})).memory | default('none')
-                    ~ ', CPU limit ' ~ (res.limits | default({})).cpu | default('none') ~ '; JVM settings: '
-                    ~ (env | map(attribute='name') | zip(env | map(attribute='value')) | map('join', '=') | join(', ') or 'none') ~ '.',
+                    ~ ', CPU limit ' ~ (res.limits | default({})).cpu | default('none')
+                    ~ (('; JVM settings: ' ~ (env | map(attribute='name') | zip(env | map(attribute='value')) | map('join', '=') | join(', ') or 'none'))
+                       if evidence_target.runtime | default('jvm') == 'jvm' else '') ~ '.',
             'ref': '/apis/apps/v1/namespaces/' ~ evidence_target.namespace ~ '/deployments/' ~ deployment.metadata.name}) -%}
       {%- else -%}
       {%- set _ = out.append({'id': 'EV-CHG-01', 'target': target,

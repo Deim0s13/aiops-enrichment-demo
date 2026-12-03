@@ -1,0 +1,117 @@
+---
+# Runs one of the role's SQL scripts (payments_db_sql: setup, rearm or fix) against payments-db as its
+# administrator, in a short Job in its namespace, over TLS. Passwords reach the Job from Secrets as
+# environment variables and psql takes them as variables, so none appears in the Job or its command.
+# Sets payments_db_sql_output, the script's output, which holds no secret.
+
+- name: "Store the script: {{ payments_db_sql }}"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: "{{ payments_db_name }}-sql-{{ payments_db_sql }}"
+        namespace: "{{ payments_db_namespace }}"
+        labels: { app.kubernetes.io/part-of: aiops-enrichment-demo, app.kubernetes.io/component: payments-db }
+      data:
+        script.sql: "{{ lookup('ansible.builtin.template', payments_db_sql ~ '.sql.j2') }}"
+
+- name: "Remove the previous Job: {{ payments_db_sql }}"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: batch/v1
+    kind: Job
+    namespace: "{{ payments_db_namespace }}"
+    name: "{{ payments_db_name }}-sql-{{ payments_db_sql }}"
+    delete_options:
+      propagationPolicy: Foreground
+    wait: true
+
+- name: "Run the script: {{ payments_db_sql }}"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: "{{ payments_db_name }}-sql-{{ payments_db_sql }}"
+        namespace: "{{ payments_db_namespace }}"
+        labels: { app.kubernetes.io/part-of: aiops-enrichment-demo, app.kubernetes.io/component: payments-db }
+      spec:
+        backoffLimit: 2
+        template:
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            containers:
+              - name: sql
+                image: "{{ payments_db_image }}"
+                command:
+                  - bash
+                  - -c
+                  - >-
+                    psql "host={{ payments_db_name }}.{{ payments_db_namespace }}.svc sslmode=require user=postgres
+                    dbname={{ payments_db_database }}" -v ON_ERROR_STOP=1
+                    {{ '-v diag_pw="$DIAG_PW" -v batch_pw="$BATCH_PW"' if payments_db_sql == 'setup' else '' }}
+                    -f /opt/app-root/src/payments-db-sql/script.sql
+                env: >-
+                  {{ [{'name': 'PGPASSWORD', 'valueFrom': {'secretKeyRef': {'name': payments_db_credentials_secret, 'key': 'admin'}}}]
+                     + ([{'name': 'DIAG_PW', 'valueFrom': {'secretKeyRef': {'name': payments_db_roles_secret, 'key': 'diag'}}},
+                         {'name': 'BATCH_PW', 'valueFrom': {'secretKeyRef': {'name': payments_db_roles_secret, 'key': 'batch'}}}]
+                        if payments_db_sql == 'setup' else []) }}
+                resources:
+                  requests: { cpu: 50m, memory: 64Mi }
+                  limits: { cpu: 500m, memory: 256Mi }
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  runAsNonRoot: true
+                  capabilities: { drop: [ALL] }
+                  seccompProfile: { type: RuntimeDefault }
+                volumeMounts:
+                  - { name: script, mountPath: /opt/app-root/src/payments-db-sql }
+            volumes:
+              - name: script
+                configMap: { name: "{{ payments_db_name }}-sql-{{ payments_db_sql }}" }
+
+- name: "Wait for the script to finish: {{ payments_db_sql }}"
+  kubernetes.core.k8s_info:
+    api_version: batch/v1
+    kind: Job
+    namespace: "{{ payments_db_namespace }}"
+    name: "{{ payments_db_name }}-sql-{{ payments_db_sql }}"
+  register: payments_db_sql_job
+  until: >-
+    payments_db_sql_job is not failed
+    and (((payments_db_sql_job.resources | first | default({})).status | default({})).succeeded | default(0) > 0
+         or ((payments_db_sql_job.resources | first | default({})).status | default({})).failed | default(0) > 2)
+  retries: "{{ payments_db_job_retries }}"
+  delay: "{{ payments_db_job_delay }}"
+  failed_when: false
+  no_log: true
+
+- name: "Read the script's output: {{ payments_db_sql }}"
+  kubernetes.core.k8s_log:
+    namespace: "{{ payments_db_namespace }}"
+    label_selectors: ["job-name={{ payments_db_name }}-sql-{{ payments_db_sql }}"]
+  register: payments_db_sql_log
+  until: payments_db_sql_log is not failed
+  retries: 3
+  delay: 5
+  failed_when: false
+  no_log: true
+
+- name: Keep the output
+  ansible.builtin.set_fact:
+    payments_db_sql_output: "{{ payments_db_sql_log.log | default('') | trim }}"
+    payments_db_sql_succeeded: >-
+      {{ ((payments_db_sql_job.resources | default([]) | first | default({})).status | default({})).succeeded | default(0) > 0 }}
+
+- name: "Stop if the script did not succeed: {{ payments_db_sql }}"
+  ansible.builtin.assert:
+    that: payments_db_sql_succeeded | bool
+    fail_msg: >-
+      The {{ payments_db_sql }} script did not succeed against {{ payments_db_name }}:
+      {{ payments_db_sql_output | truncate(600) or 'no output' }}.
+      Check with: oc logs job/{{ payments_db_name }}-sql-{{ payments_db_sql }} -n {{ payments_db_namespace }}
+    quiet: true

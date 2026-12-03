@@ -1,0 +1,12 @@
+# payments-db (DD36). Logical decoding for the ledger's change data capture export, which is why the
+# export's slot exists. max_slot_wal_keep_size is left unlimited, the default: a slot can hold
+# write-ahead log until the disk fills, which is the misconfiguration the runbook's follow-up removes.
+wal_level = logical
+max_slot_wal_keep_size = -1
+# A small log between checkpoints, so the log the slot does not hold is removed or recycled promptly
+# and the volume's use follows the slot.
+max_wal_size = 256MB
+min_wal_size = 80MB
+# Log to the container's output, where the logs diagnostic reads it, rather than to files.
+logging_collector = off
+log_destination = 'stderr'

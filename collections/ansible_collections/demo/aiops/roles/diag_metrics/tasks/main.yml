@@ -1,4 +1,35 @@
 ---
+# The JVM's heap and garbage collection apply only to a service whose runtime is jvm, the default; a
+# service map entry's volumes add their use (DD36).
+- name: Choose the questions for this service
+  ansible.builtin.set_fact:
+    diag_metrics_queries: "{{ diag_metrics_queries_json | from_json }}"
+  vars:
+    diag_metrics_pods: "{{ evidence_target.app }}-.*"
+    diag_metrics_queries_json: >-
+      {%- set q = [] -%}
+      {%- if evidence_target.runtime | default('jvm') == 'jvm' -%}
+      {%- set _ = q.append({'key': 'heap_used', 'query': 'max(jvm_memory_used_bytes{area="heap", pod=~"' ~ diag_metrics_pods ~ '"})'}) -%}
+      {%- set _ = q.append({'key': 'heap_max', 'query': 'max(jvm_memory_max_bytes{area="heap", pod=~"' ~ diag_metrics_pods ~ '"})'}) -%}
+      {%- set _ = q.append({'key': 'heap_peak', 'query': 'max_over_time((max(jvm_memory_used_bytes{area="heap", pod=~"' ~ diag_metrics_pods
+            ~ '"}) / max(jvm_memory_max_bytes{area="heap", pod=~"' ~ diag_metrics_pods ~ '"}))[' ~ diag_metrics_window ~ ':30s])'}) -%}
+      {%- set _ = q.append({'key': 'gc_series', 'query': 'count({__name__=~"jvm_gc_.+", pod=~"' ~ diag_metrics_pods ~ '"})'}) -%}
+      {%- endif -%}
+      {%- set _ = q.append({'key': 'memory_peak', 'query': 'max_over_time(max(container_memory_working_set_bytes{container="'
+            ~ evidence_target.container ~ '"})[' ~ diag_metrics_window ~ ':30s])'}) -%}
+      {%- set _ = q.append({'key': 'memory_limit', 'query': 'max(kube_pod_container_resource_limits{resource="memory", container="'
+            ~ evidence_target.container ~ '"})'}) -%}
+      {%- set _ = q.append({'key': 'restarts', 'query': 'sum(increase(kube_pod_container_status_restarts_total{container="'
+            ~ evidence_target.container ~ '"}[' ~ diag_metrics_window ~ ']))'}) -%}
+      {%- for v in evidence_target.volumes | default([]) -%}
+      {%- set sel = '{persistentvolumeclaim="' ~ v ~ '"}' -%}
+      {%- set _ = q.append({'key': 'volume_used:' ~ v, 'query': 'max(kubelet_volume_stats_used_bytes' ~ sel ~ ')'}) -%}
+      {%- set _ = q.append({'key': 'volume_capacity:' ~ v, 'query': 'max(kubelet_volume_stats_capacity_bytes' ~ sel ~ ')'}) -%}
+      {%- set _ = q.append({'key': 'volume_peak:' ~ v, 'query': 'max_over_time((max(kubelet_volume_stats_used_bytes' ~ sel
+            ~ ') / max(kubelet_volume_stats_capacity_bytes' ~ sel ~ '))[' ~ diag_metrics_window ~ ':1m])'}) -%}
+      {%- endfor -%}
+      {{ q | to_json }}
+
 - name: Ask the metrics API about the service
   ansible.builtin.uri:
     url: "{{ diag_metrics_url }}/api/v1/query?namespace={{ evidence_target.namespace }}&query={{ item.query | urlencode }}"
@@ -7,28 +38,10 @@
     ca_path: "{{ evidence_ca_file | default(omit, true) }}"
     timeout: "{{ evidence_call_timeout }}"
     status_code: [200, 400, 401, 403]
-  loop:
-    - key: heap_used
-      query: max(jvm_memory_used_bytes{area="heap", pod=~"{{ diag_metrics_pods }}"})
-    - key: heap_max
-      query: max(jvm_memory_max_bytes{area="heap", pod=~"{{ diag_metrics_pods }}"})
-    - key: heap_peak
-      query: >-
-        max_over_time((max(jvm_memory_used_bytes{area="heap", pod=~"{{ diag_metrics_pods }}"})
-        / max(jvm_memory_max_bytes{area="heap", pod=~"{{ diag_metrics_pods }}"}))[{{ diag_metrics_window }}:30s])
-    - key: memory_peak
-      query: max_over_time(max(container_memory_working_set_bytes{container="{{ evidence_target.container }}"})[{{ diag_metrics_window }}:30s])
-    - key: memory_limit
-      query: max(kube_pod_container_resource_limits{resource="memory", container="{{ evidence_target.container }}"})
-    - key: restarts
-      query: sum(increase(kube_pod_container_status_restarts_total{container="{{ evidence_target.container }}"}[{{ diag_metrics_window }}]))
-    - key: gc_series
-      query: count({__name__=~"jvm_gc_.+", pod=~"{{ diag_metrics_pods }}"})
+  loop: "{{ diag_metrics_queries }}"
   loop_control:
     label: "{{ item.key }}"
   register: diag_metrics_read
-  vars:
-    diag_metrics_pods: "{{ evidence_target.app }}-.*"
   no_log: true
 
 - name: Stop if the metrics API refused
@@ -61,7 +74,9 @@
     diag_metrics_json: >-
       {%- set mib = 1048576 -%}
       {%- set out = [] -%}
-      {%- if v.heap_max -%}
+      {%- set jvm = evidence_target.runtime | default('jvm') == 'jvm' -%}
+      {%- if not jvm -%}
+      {%- elif v.heap_max -%}
       {%- set heap = 'Heap: ' ~ ((v.heap_used / mib) | round(0) | int if v.heap_used is not none else 'unknown') ~ ' MiB used of a '
             ~ (v.heap_max / mib) | round(0) | int ~ ' MiB maximum'
             ~ ((' (' ~ (v.heap_used / v.heap_max * 100) | round(1) ~ '%) now') if v.heap_used is not none else ' now')
@@ -69,23 +84,37 @@
       {%- else -%}
       {%- set heap = 'No heap metrics for ' ~ evidence_target.app ~ ' in the last ' ~ window ~ '.' -%}
       {%- endif -%}
+      {%- if jvm -%}
       {%- set _ = out.append({'id': 'EV-MET-01', 'target': target, 'fact': heap, 'ref': 'jvm_memory_used_bytes, jvm_memory_max_bytes'}) -%}
+      {%- endif -%}
       {%- if v.memory_limit -%}
       {%- set memory = 'Container memory: working set peaked at '
             ~ ((v.memory_peak / mib) | round(0) | int if v.memory_peak is not none else 'unknown') ~ ' MiB in the last '
             ~ window ~ ', against a limit of ' ~ (v.memory_limit / mib) | round(0) | int ~ ' MiB.'
-            ~ ((' The maximum heap is ' ~ (v.heap_max / v.memory_limit * 100) | round(0) | int ~ '% of the container memory limit.') if v.heap_max else '') -%}
+            ~ ((' The maximum heap is ' ~ (v.heap_max / v.memory_limit * 100) | round(0) | int ~ '% of the container memory limit.')
+               if v.heap_max | default(none) else '') -%}
       {%- else -%}
       {%- set memory = 'No container memory limit is recorded for ' ~ evidence_target.container ~ '.' -%}
       {%- endif -%}
-      {%- set _ = out.append({'id': 'EV-MET-02', 'target': target, 'fact': memory,
+      {%- set _ = out.append({'id': 'EV-MET-0' ~ (out | length + 1), 'target': target, 'fact': memory,
             'ref': 'container_memory_working_set_bytes, kube_pod_container_resource_limits'}) -%}
-      {%- set _ = out.append({'id': 'EV-MET-03', 'target': target,
+      {%- set _ = out.append({'id': 'EV-MET-0' ~ (out | length + 1), 'target': target,
             'fact': 'Container restarts in the last ' ~ window ~ ': '
                     ~ ((v.restarts | round(0) | int) if v.restarts is not none else 'unknown') ~ '.',
             'ref': 'kube_pod_container_status_restarts_total'}) -%}
-      {%- if not v.gc_series -%}
-      {%- set _ = out.append({'id': 'EV-MET-04', 'target': target,
+      {%- if jvm and not v.gc_series -%}
+      {%- set _ = out.append({'id': 'EV-MET-0' ~ (out | length + 1), 'target': target,
             'fact': 'The service exports no garbage collection metrics, so garbage collection activity is unknown.', 'ref': 'jvm_gc_*'}) -%}
       {%- endif -%}
+      {%- for name in evidence_target.volumes | default([]) -%}
+      {%- set used = v['volume_used:' ~ name] -%}
+      {%- set cap = v['volume_capacity:' ~ name] -%}
+      {%- set peak = v['volume_peak:' ~ name] -%}
+      {%- set _ = out.append({'id': 'EV-MET-0' ~ (out | length + 1), 'target': target,
+            'fact': ('Volume ' ~ name ~ ': ' ~ (used / mib) | round(0) | int ~ ' MiB used of ' ~ (cap / mib) | round(0) | int ~ ' MiB ('
+                     ~ (used / cap * 100) | round(1) ~ '%) now'
+                     ~ ('; peak ' ~ (peak * 100) | round(1) ~ '% in the last ' ~ window if peak is not none else '') ~ '.')
+                    if used is not none and cap else 'No use is recorded for volume ' ~ name ~ ' in the last ' ~ window ~ '.',
+            'ref': 'kubelet_volume_stats_used_bytes, kubelet_volume_stats_capacity_bytes'}) -%}
+      {%- endfor -%}
       {{ out | to_json }}

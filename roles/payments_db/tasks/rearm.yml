@@ -1,0 +1,21 @@
+---
+# Puts scenario S4 back to its starting point (DD36): the month-end rows cleared, the decommissioned
+# export's slot in place, and the decommissioning change dated the day before, so the next batch
+# fills the volume and the evidence finds the change. Run by phase 08, verify.yml and reset.yml.
+# Sets payments_db_rearm_report.
+
+- name: Clear the batch's rows and put the slot back
+  ansible.builtin.include_tasks: sql.yml
+  vars:
+    payments_db_sql: rearm
+
+- name: Date the decommissioning change to the day before
+  ansible.builtin.include_tasks: change.yml
+
+- name: Report the starting point
+  ansible.builtin.set_fact:
+    payments_db_rearm_report: >-
+      S4 re-armed: month-end rows cleared, slot {{ payments_db_slot }}
+      {{ 'in place' if payments_db_slot in payments_db_sql_output else 'MISSING' }}, database and log
+      {{ payments_db_sql_output | regex_search('\b[0-9]+ (bytes|kB|MB|GB)\b') | default('of unknown size', true) }};
+      change {{ payments_db_change_number }} ({{ payments_db_change_state }}) dated {{ payments_db_change_dates }}

@@ -1,7 +1,8 @@
 ---
 # Raises or updates ServiceNow incidents from Alertmanager alerts as the svc-monitoring identity,
 # standing in for the bank's monitoring-to-ITSM integration (DD19): one open incident per service
-# and incident family, with later alerts added to it as work notes. The ServiceNow connection comes
+# and incident family, with later alerts added to it as work notes. An incident goes to its
+# configuration item's support group, or to itsm_alert_assignment_group if the item names none (DD36). The ServiceNow connection comes
 # from the job's credential, as SN_HOST, SN_USERNAME and SN_PASSWORD.
 itsm_alert_category: software
 # A notification with more alerts than this is handled up to the limit, and the rest reported.

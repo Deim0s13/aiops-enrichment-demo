@@ -1,0 +1,71 @@
+---
+# The database diagnostic (DD36). Runs inside the evidence role, which supplies evidence_target.
+- name: Ask the database about its slots, its log, its sizes and its settings
+  community.postgresql.postgresql_query:
+    login_host: "{{ evidence_target.database.host }}"
+    login_port: "{{ evidence_target.database.port | default(5432) }}"
+    login_db: "{{ evidence_target.database.name }}"
+    login_user: "{{ lookup('ansible.builtin.env', 'PGUSER') }}"
+    ssl_mode: verify-full
+    connect_params:
+      connect_timeout: "{{ diag_database_connect_timeout }}"
+    query:
+      - >-
+        SELECT slot_name, slot_type, coalesce(plugin, '') AS plugin, active, coalesce(wal_status, '') AS wal_status,
+        coalesce(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn), 0)::bigint AS retained_bytes
+        FROM pg_replication_slots ORDER BY retained_bytes DESC
+      - SELECT count(*) AS files, coalesce(sum(size), 0)::bigint AS bytes FROM pg_ls_waldir()
+      - >-
+        SELECT current_setting('server_version') AS version, current_setting('wal_level') AS wal_level,
+        current_setting('max_wal_size') AS max_wal_size, current_setting('max_slot_wal_keep_size') AS max_slot_wal_keep_size
+      - >-
+        SELECT datname, pg_database_size(datname)::bigint AS bytes FROM pg_database WHERE datallowconn
+        ORDER BY bytes DESC
+      - SELECT count(*) AS consumers FROM pg_stat_replication
+  register: diag_database_read
+  when: evidence_target.database is defined
+
+- name: State what the database shows
+  ansible.builtin.set_fact:
+    evidence_items: "{{ diag_database_json | from_json }}"
+  vars:
+    target: "{{ evidence_target.namespace }}/{{ evidence_target.app }}"
+    diag_database_json: >-
+      {%- set out = [] -%}
+      {%- if diag_database_read is not skipped -%}
+      {%- set r = diag_database_read.query_all_results -%}
+      {%- set mib = 1048576 -%}
+      {%- set slots = r[0][:diag_database_max_rows] -%}
+      {%- set wal = r[1] | first | default({}) -%}
+      {%- set cfg = r[2] | first | default({}) -%}
+      {%- set dbs = r[3][:diag_database_max_rows] -%}
+      {%- set consumers = (r[4] | first | default({})).consumers | default(0) -%}
+      {%- if slots -%}
+      {%- set lines = [] -%}
+      {%- for s in slots -%}
+      {%- set _ = lines.append(s.slot_name ~ ' (' ~ s.slot_type ~ (', ' ~ s.plugin if s.plugin else '') ~ '): '
+            ~ ('active' if s.active else 'inactive, no consumer connected') ~ ', holding '
+            ~ (s.retained_bytes / mib) | round(0) | int ~ ' MiB of write-ahead log'
+            ~ (', WAL status ' ~ s.wal_status if s.wal_status else '')) -%}
+      {%- endfor -%}
+      {%- set slot_fact = 'Replication slots: ' ~ lines | join('; ') ~ '.' -%}
+      {%- else -%}
+      {%- set slot_fact = 'No replication slots.' -%}
+      {%- endif -%}
+      {%- set _ = out.append({'id': 'EV-DB-01', 'target': target, 'fact': slot_fact, 'ref': 'pg_replication_slots'}) -%}
+      {%- set _ = out.append({'id': 'EV-DB-02', 'target': target,
+            'fact': 'Write-ahead log: ' ~ wal.files | default('unknown') ~ ' files, ' ~ ((wal.bytes | default(0)) / mib) | round(0) | int
+                    ~ ' MiB in pg_wal. Settings: wal_level ' ~ cfg.wal_level | default('unknown') ~ ', max_wal_size '
+                    ~ cfg.max_wal_size | default('unknown') ~ ', max_slot_wal_keep_size ' ~ cfg.max_slot_wal_keep_size | default('unknown')
+                    ~ (' (no limit: a slot may hold write-ahead log until the disk is full)' if cfg.max_slot_wal_keep_size | default('') == '-1' else '')
+                    ~ '. Replication consumers connected: ' ~ consumers ~ '.',
+            'ref': 'pg_ls_waldir(), pg_settings, pg_stat_replication'}) -%}
+      {%- set sizes = [] -%}
+      {%- for d in dbs -%}
+      {%- set _ = sizes.append(d.datname ~ ' ' ~ (d.bytes / mib) | round(0) | int ~ ' MiB') -%}
+      {%- endfor -%}
+      {%- set _ = out.append({'id': 'EV-DB-03', 'target': target,
+            'fact': 'PostgreSQL ' ~ cfg.version | default('unknown') ~ '. Database sizes: ' ~ (sizes | join(', ') or 'none') ~ '.',
+            'ref': 'pg_database_size()'}) -%}
+      {%- endif -%}
+      {{ out | to_json }}

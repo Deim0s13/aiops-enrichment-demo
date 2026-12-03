@@ -96,12 +96,14 @@
       {%- endif -%}
 
 # The service label names the configuration item, which tells the diagnostics where to look
-# (design 5.2). A service with no CI is raised without one.
+# (design 5.2), and the item's support group gets the incident, as a bank's integration routes by the
+# CMDB (DD36). A service with no CI is raised without one, for the default group.
 - name: "Find the configuration item for {{ itsm_alert_this.service }}"
   servicenow.itsm.api_info:
     resource: cmdb_ci
     sysparm_query: "name={{ itsm_alert_this.service }}"
-    columns: [sys_id]
+    columns: [sys_id, support_group]
+    exclude_reference_link: true
   register: itsm_alert_ci
   until: itsm_alert_ci is not failed
   retries: 3
@@ -117,7 +119,7 @@
       description: "{{ lookup('ansible.builtin.template', 'description.j2') | trim }}"
       category: "{{ itsm_alert_category }}"
       cmdb_ci: "{{ itsm_alert_ci.record | map(attribute='sys_id') | first | default('') }}"
-      assignment_group: "{{ itsm_alert_group_id }}"
+      assignment_group: "{{ itsm_alert_ci.record | map(attribute='support_group') | select | first | default(itsm_alert_group_id) }}"
       impact: "{{ itsm_alert_target.impact }}"
       urgency: "{{ itsm_alert_target.urgency }}"
       correlation_id: "{{ itsm_alert_this.correlation }}"

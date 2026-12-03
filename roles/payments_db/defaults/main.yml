@@ -1,0 +1,53 @@
+---
+# Phase 08, scenario S4 (DD36): payments-db, the payments ledger database, and the fault it carries. A
+# logical replication slot, left behind when the ledger's change data capture export to the data
+# platform was decommissioned, holds every write-ahead log segment since; the month-end batch the demo
+# control runs then fills the volume. The fix is a person's decision, so there is no catalogued job.
+payments_db_name: payments-db
+payments_db_database: ledger
+# The version label the diagnostics read and retrieval filters on: documents for 16.x apply.
+payments_db_version: "16"
+payments_db_slot: ledger_export
+payments_db_storage_gib: 2
+# The alert fires when the volume is fuller than payments_db_alert_ratio for payments_db_alert_for. The
+# batch stops when the database and its log take payments_db_batch_ratio of the volume's nominal size:
+# with the filesystem's own overhead the volume then reads about 85% full, which leaves room short of
+# the 95% a non-root process can use, where PostgreSQL would stop.
+payments_db_alert_ratio: 0.75
+payments_db_alert_for: 2m
+payments_db_batch_ratio: 0.76
+payments_db_alert_labels:
+  service: payments-db
+  incident_family: database-storage
+  team: database
+
+# The two identities AAP uses against the database, whose passwords phase 07 generates and keeps in
+# the AAP namespace: the database diagnostic's read-only account, and the demo control's batch
+# account, which may only add rows to the month-end table.
+payments_db_diag_secret: payments-db-aiops-diag
+payments_db_batch_secret: payments-db-ledger-batch
+# Where this role keeps its copy of them, next to the database, and the database's own credentials.
+payments_db_roles_secret: payments-db-aap-identities
+payments_db_credentials_secret: payments-db-credentials
+
+# The decommissioning change the evidence should find (DD36). The changes diagnostic reads change
+# requests updated in the last 24 hours, so each re-arm dates it to the day before.
+payments_db_change_description: Decommission the ledger change data capture export to the data platform
+payments_db_change_detail: >-
+  The ledger's change data capture export to the data platform, consumed through logical replication
+  slot ledger_export on payments-db, is retired: the data platform now reads the ledger from the nightly
+  extract. The export's consumer was stopped and removed. Owner: Data Platform team.
+
+payments_db_ready_retries: 30
+payments_db_ready_delay: 10
+payments_db_job_retries: 60
+payments_db_job_delay: 5
+
+# Prove scenario S4 on every build: the demo control's batch, the alert, the incident for ACME Database
+# Operations, the note's evidence and documented fix, the runbook's fix, then re-arm. About ten minutes.
+payments_db_checks: true
+payments_db_aap_instance: aap
+payments_db_fault_template: "Demo | Trigger memory fault"
+payments_db_expected_sources: [KB-RB-026, KB-RS-037]
+payments_db_incident_retries: 60
+payments_db_incident_delay: 10

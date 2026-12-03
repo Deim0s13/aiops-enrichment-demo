@@ -1,0 +1,123 @@
+---
+# Entry point quiet (reset.yml): makes sure the demo is ready to run by hand, with nothing running.
+# Waits for the workload namespace's alerts to clear, closes any incident raised meanwhile (an alert
+# can still be firing when its incident is closed), then checks the quiet state and says what is
+# ready. Stops if the demo is not quiet.
+
+- name: Read the metrics API's route, AAP's route and the services' pods
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api_version }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ item.namespace }}"
+    name: "{{ item.name | default(omit) }}"
+    label_selectors: "{{ item.labels | default(omit) }}"
+  loop:
+    - { api_version: route.openshift.io/v1, kind: Route, namespace: openshift-monitoring, name: thanos-querier }
+    - { api_version: route.openshift.io/v1, kind: Route, namespace: "{{ demo_reset_aap_namespace }}", name: aap }
+    - { api_version: v1, kind: Pod, namespace: "{{ demo_reset_quiet_namespace }}", labels: ["app in (payments-notify, payments-db)"] }
+  loop_control:
+    label: "{{ item.kind }} {{ item.name | default(item.labels | join(',')) }}"
+  register: demo_reset_quiet_read
+  until: demo_reset_quiet_read is not failed
+  retries: 3
+  delay: 5
+  no_log: true
+
+- name: Keep what the checks need
+  ansible.builtin.set_fact:
+    demo_reset_thanos: "https://{{ demo_reset_quiet_read.results[0].resources[0].spec.host }}"
+    demo_reset_aap_url: "https://{{ (demo_reset_quiet_read.results[1].resources | first | default({'spec': {'host': 'not found'}})).spec.host }}"
+
+- name: Wait for the workload's alerts to clear
+  ansible.builtin.uri:
+    url: "{{ demo_reset_thanos }}/api/v1/query?query={{ demo_reset_alerts_query | urlencode }}"
+    headers: { Authorization: "Bearer {{ secrets_values.cluster_api_token }}" }
+    validate_certs: "{{ demo_cluster_validate_certs }}"
+    timeout: 30
+  vars:
+    demo_reset_alerts_query: ALERTS{namespace="{{ demo_reset_quiet_namespace }}", alertstate=~"firing|pending"}
+  register: demo_reset_alerts
+  until: demo_reset_alerts is not failed and demo_reset_alerts.json.data.result | length == 0
+  retries: "{{ demo_reset_quiet_retries }}"
+  delay: "{{ demo_reset_quiet_delay }}"
+  failed_when: false
+  no_log: true
+
+- name: Close anything raised while the alerts cleared
+  ansible.builtin.include_tasks: main.yml
+  loop: "{{ demo_reset_groups }}"
+  loop_control:
+    loop_var: demo_reset_group
+  vars:
+    demo_reset_assignment_group: "{{ demo_reset_group }}"
+    demo_reset_correlation_id: ""
+
+- name: Find the demo's open incidents
+  servicenow.itsm.api_info:
+    instance: "{{ demo_reset_admin }}"
+    resource: incident
+    sysparm_query: "assignment_group.nameIN{{ demo_reset_groups | join(',') }}^opened_by.user_name={{ demo_reset_identity }}^active=true"
+    columns: [number]
+  register: demo_reset_still_open
+  until: demo_reset_still_open is not failed
+  retries: 3
+  delay: 5
+
+- name: Judge the quiet state
+  ansible.builtin.set_fact:
+    demo_reset_quiet:
+      - check: no open demo incidents
+        passed: "{{ demo_reset_still_open.record | length == 0 }}"
+        detail: "{{ demo_reset_still_open.record | map(attribute='number') | join(', ') or 'none' }}"
+      - check: no alerts firing or pending in {{ demo_reset_quiet_namespace }}
+        passed: "{{ (demo_reset_alerts.json | default({})).data.result | default(['unknown']) | length == 0 }}"
+        detail: >-
+          {{ (demo_reset_alerts.json | default({})).data.result | default([]) | map(attribute='metric.alertname') | unique | join(', ')
+             or ('none' if demo_reset_alerts.json is defined else 'the metrics API did not answer') }}
+      - check: payments-notify running, ready, with no restarts
+        passed: >-
+          {{ pods | selectattr('metadata.labels.app', 'equalto', 'payments-notify') | selectattr('metadata.deletionTimestamp', 'undefined')
+             | map(attribute='status.containerStatuses', default=[]) | flatten | selectattr('ready')
+             | rejectattr('restartCount', '>', 0) | list | length == 1 }}
+        detail: >-
+          {{ pods | selectattr('metadata.labels.app', 'equalto', 'payments-notify') | map(attribute='status.containerStatuses', default=[]) | flatten
+             | map(attribute='restartCount') | map('string') | join(', ') or 'no pod' }} restart(s)
+      - check: payments-db running and ready, re-armed for S4
+        passed: >-
+          {{ pods | selectattr('metadata.labels.app', 'equalto', 'payments-db') | map(attribute='status.containerStatuses', default=[]) | flatten
+             | selectattr('ready') | list | length == 1 and 'MISSING' not in demo_reset_s4_state }}
+        detail: "{{ demo_reset_s4_state }}"
+  vars:
+    pods: "{{ demo_reset_quiet_read.results[2].resources | default([]) }}"
+
+- name: Say what is ready
+  ansible.builtin.debug:
+    msg: "{{ demo_reset_ready_lines }}"
+  vars:
+    demo_reset_ready_lines:
+      - >-
+        {{ 'Ready to run by hand: nothing is running.'
+           if demo_reset_quiet | map(attribute='passed') | map('bool') | reject | list | length == 0
+           else 'NOT READY: see the checks below.' }}
+      - "{{ demo_reset_quiet | map(attribute='check') | zip(demo_reset_quiet | map(attribute='passed') | map('bool')
+             | map('ternary', 'yes', 'NO'), demo_reset_quiet | map(attribute='detail') | map('trim')) | map('join', ': ') | list }}"
+      - "AAP: {{ demo_reset_aap_url }} (demo control: {{ demo_reset_fault_template }}). ServiceNow: {{ demo_reset_admin.host }}"
+      - >-
+        The on-call engineer signs in to AAP as acme.oncall; the password:
+        oc -n {{ demo_reset_aap_namespace }} get secret aap-acme-oncall -o jsonpath='{.data.password}' | base64 -d; echo
+      - "Knowledge: {{ demo_reset_knowledge_state }}"
+      - >-
+        Scenario order: S1 recurring (then launch the catalogued job as acme.oncall), S5 (follow the note's trace link),
+        S2 throttling, S6 (resolve S2 with Knowledge ticked, merge the pull request, run S2 again), S4 db-storage (fix by
+        hand from the runbook). S3 runs in verify.yml.
+
+- name: Stop if the demo is not quiet
+  ansible.builtin.assert:
+    that: demo_reset_quiet | map(attribute='passed') | map('bool') | reject | list | length == 0
+    fail_msg: >-
+      {%- set ns = namespace(out=[]) -%}
+      {%- for c in demo_reset_quiet if not c.passed | bool -%}
+      {%- set ns.out = ns.out + [c.check ~ ' (' ~ c.detail | trim ~ ')'] -%}
+      {%- endfor -%}
+      The demo is not ready: {{ ns.out | join('; ') }}. Run the reset again in a few minutes.
+    quiet: true

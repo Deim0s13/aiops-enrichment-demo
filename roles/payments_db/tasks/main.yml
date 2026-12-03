@@ -1,0 +1,130 @@
+---
+# Phase 08, scenario S4 (DD36): payments-db, the payments ledger database, built with the shared
+# PostgreSQL role, then set up with its month-end table, the two accounts AAP uses and the slot the
+# decommissioned export left behind. Ends re-armed, and proves S4 when payments_db_checks is true.
+
+- name: Read the passwords phase 07 generated for AAP's database accounts
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    namespace: "{{ payments_db_caller_namespace }}"
+    name: "{{ item }}"
+  loop: ["{{ payments_db_diag_secret }}", "{{ payments_db_batch_secret }}"]
+  register: payments_db_aap_secrets
+  until: payments_db_aap_secrets is not failed
+  retries: 3
+  delay: 5
+  no_log: true
+
+- name: Keep only the passwords
+  ansible.builtin.set_fact:
+    payments_db_identities: "{{ payments_db_identities_json | from_json }}"
+  vars:
+    payments_db_identities_json: >-
+      {%- set ns = namespace(out={}) -%}
+      {%- for key, result in ['diag', 'batch'] | zip(payments_db_aap_secrets.results) -%}
+      {%- set found = result.resources | default([]) | first | default({}) -%}
+      {%- set ns.out = ns.out | combine({key: (found.data | default({})).password | default('')}) -%}
+      {%- endfor -%}
+      {{ ns.out | to_json }}
+  no_log: true
+
+- name: Stop if phase 07 has not generated them
+  ansible.builtin.assert:
+    that: payments_db_identities.values() | select('equalto', '') | list | length == 0
+    fail_msg: >-
+      There is no password in Secret {{ payments_db_diag_secret }} or {{ payments_db_batch_secret }} in
+      {{ payments_db_caller_namespace }}. Run phase 07 first.
+    quiet: true
+
+# The database's administrator creates the accounts with these passwords, as a DBA would from a
+# request: AAP holds them in its credentials, the database only as password hashes.
+- name: Keep a copy next to the database, for its setup Job
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      type: Opaque
+      metadata:
+        name: "{{ payments_db_roles_secret }}"
+        namespace: "{{ payments_db_namespace }}"
+        labels: { app.kubernetes.io/part-of: aiops-enrichment-demo, app.kubernetes.io/component: payments-db }
+      data: "{{ payments_db_identities }}"
+  no_log: true
+
+- name: Admit the database's clients and add its alert rule
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('ansible.builtin.template', 'resources.yml.j2') | from_yaml_all | list }}"
+
+- name: Deploy PostgreSQL for the ledger, with logical decoding and a small volume
+  ansible.builtin.include_role:
+    name: postgres
+  vars:
+    postgres_name: "{{ payments_db_name }}"
+    postgres_namespace: "{{ payments_db_namespace }}"
+    postgres_image: "{{ payments_db_image }}"
+    postgres_databases: ["{{ payments_db_database }}"]
+    postgres_storage_size: "{{ payments_db_storage_gib }}Gi"
+    postgres_credentials_secret: "{{ payments_db_credentials_secret }}"
+    postgres_extra_config: "{{ lookup('ansible.builtin.template', 'postgresql.conf.j2') }}"
+    postgres_labels: { app.kubernetes.io/version: "{{ payments_db_version }}", app.kubernetes.io/part-of: aiops-enrichment-demo }
+    postgres_ready_retries: "{{ payments_db_ready_retries }}"
+    postgres_ready_delay: "{{ payments_db_ready_delay }}"
+
+- name: Create the month-end table, AAP's accounts, and the batch
+  ansible.builtin.include_tasks: sql.yml
+  vars:
+    payments_db_sql: setup
+
+- name: Re-arm the scenario
+  ansible.builtin.include_tasks: rearm.yml
+
+- name: Report the database
+  ansible.builtin.set_fact:
+    payments_db_report:
+      - >-
+        Database: {{ payments_db_name }}.{{ payments_db_namespace }}.svc:5432, database {{ payments_db_database }}, PostgreSQL
+        {{ payments_db_version }} on a {{ payments_db_storage_gib }} GiB volume; clients from {{ payments_db_caller_namespace }}
+        and its own namespace
+      - >-
+        Accounts: aiops_diag (pg_monitor, for the database diagnostic) and ledger_batch (the month-end batch, for the
+        demo control), with the passwords phase 07 generated
+      - >-
+        Alert rule: PaymentsDbVolumeFilling (volume above {{ (payments_db_alert_ratio * 100) | int }}% for
+        {{ payments_db_alert_for }}), incident family {{ payments_db_alert_labels.incident_family }}
+      - "{{ payments_db_rearm_report }}"
+
+- name: Prove scenario S4
+  ansible.builtin.include_tasks: checks.yml
+  when: payments_db_checks | bool
+
+- name: Report the checks
+  ansible.builtin.set_fact:
+    payments_db_report: "{{ payments_db_report + (payments_db_check_lines | from_json) }}"
+  vars:
+    payments_db_check_lines: >-
+      {%- set ns = namespace(lines=[]) -%}
+      {%- for c in payments_db_results -%}
+      {%- set ns.lines = ns.lines + [('Check passed: ' if c.passed | bool else 'CHECK FAILED: ') ~ c.check ~ ' (' ~ c.detail | trim ~ ')'] -%}
+      {%- endfor -%}
+      {{ ns.lines | to_json }}
+  when: payments_db_checks | bool
+
+- name: Show the report, whatever the checks found
+  ansible.builtin.debug:
+    msg: "{{ payments_db_report }}"
+  when: payments_db_checks | bool
+
+- name: Stop if an S4 check failed
+  ansible.builtin.assert:
+    that: payments_db_results | map(attribute='passed') | map('bool') | reject | list | length == 0
+    fail_msg: >-
+      {%- set ns = namespace(lines=[]) -%}
+      {%- for r in payments_db_results if not r.passed | bool -%}
+      {%- set ns.lines = ns.lines + ['CHECK FAILED: ' ~ r.check ~ ' (' ~ r.detail | trim ~ ')'] -%}
+      {%- endfor -%}
+      {{ ns.lines | join('; ') }}
+    quiet: true
+  when: payments_db_checks | bool

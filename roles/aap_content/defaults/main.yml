@@ -42,6 +42,7 @@ aap_content_diagnostics:
   metrics: "AI enrichment | Diagnostics: metrics"
   changes: "AI enrichment | Diagnostics: recent changes"
   logs: "AI enrichment | Diagnostics: log excerpt"
+  database: "AI enrichment | Diagnostics: database"
 
 # ServiceNow: the enrichment writer's credentials come from the Secret phase 04 keeps them in.
 aap_content_servicenow_credential_type: ServiceNow ITSM
@@ -108,6 +109,18 @@ aap_content_automation_servicenow_secret: servicenow-svc-automation
 aap_content_remediation_sa: aiops-remediation
 aap_content_remediation_credential: "OpenShift | aiops-remediation"
 aap_content_remediation_token_secret: aiops-remediation-token
+
+# DD36: the database diagnostic, and AAP's two accounts on payments-db: the diagnostic's read-only
+# aiops_diag, and the demo control's ledger_batch, which may only run the month-end batch. Phase 07
+# generates their passwords and keeps them in these Secrets; phase 08 creates the accounts with them.
+aap_content_db_credential_type: ACME PostgreSQL client
+aap_content_db_diag_credential: "PostgreSQL | aiops_diag (read-only)"
+aap_content_db_diag_secret: payments-db-aiops-diag
+aap_content_db_batch_credential: "PostgreSQL | ledger_batch (demo month-end batch)"
+aap_content_db_batch_secret: payments-db-ledger-batch
+# Where the demo control's month-end batch runs, and how much the ledger takes when it stops (phase 07
+# fills it in from the inventory's demo_payments_db and the service map).
+aap_content_fault_database: {}
 
 aap_content_secret_length: 40
 aap_content_ready_retries: 60

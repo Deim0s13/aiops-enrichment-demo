@@ -30,26 +30,34 @@
     fail_msg: "The {{ servicenow_trigger_secret }} Secret has no url or token yet. Run playbooks/07_aap_content.yml."
     quiet: true
 
-- name: Find the on-call group
+- name: Find the groups whose incidents qualify
   servicenow.itsm.api_info:
     instance: "{{ servicenow_instance }}"
     resource: sys_user_group
-    sysparm_query: "name={{ servicenow_assignment_group }}"
-    columns: [sys_id]
+    sysparm_query: "nameIN{{ ([servicenow_assignment_group] + servicenow_other_groups | map(attribute='name') | list) | join(',') }}"
+    columns: [sys_id, name]
   register: servicenow_trigger_group
   until: servicenow_trigger_group is not failed
   retries: 3
   delay: 5
 
-- name: Stop if phase 04 has not created the group
+- name: Stop if phase 04 has not created the groups
   ansible.builtin.assert:
-    that: servicenow_trigger_group.record | length == 1
-    fail_msg: "There is no group named {{ servicenow_assignment_group }}. Run playbooks/04_servicenow.yml."
+    that:
+      - servicenow_trigger_group.record | selectattr('name', 'equalto', servicenow_assignment_group) | list | length == 1
+      - servicenow_trigger_group.record | length == 1 + servicenow_other_groups | length
+    fail_msg: >-
+      ServiceNow has {{ servicenow_trigger_group.record | map(attribute='name') | join(', ') or 'none' }} of the groups
+      {{ ([servicenow_assignment_group] + servicenow_other_groups | map(attribute='name') | list) | join(', ') }}.
+      Run playbooks/04_servicenow.yml.
     quiet: true
 
-- name: Remember the group
+- name: Remember the groups
   ansible.builtin.set_fact:
-    servicenow_ids: "{{ servicenow_ids | combine({'group': servicenow_trigger_group.record[0].sys_id}) }}"
+    servicenow_ids: >-
+      {{ servicenow_ids | combine({'group': (servicenow_trigger_group.record | selectattr('name', 'equalto', servicenow_assignment_group)
+         | first).sys_id}) }}
+    servicenow_enrichment_group_ids: "{{ servicenow_trigger_group.record | map(attribute='sys_id') | list }}"
 
 - name: Create or update the REST Message for the event stream
   ansible.builtin.include_tasks: record.yml

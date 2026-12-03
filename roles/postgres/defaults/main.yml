@@ -3,6 +3,10 @@
 # The namespace, image and databases are inputs (meta/argument_specs.yml).
 postgres_name: postgres
 postgres_storage_size: 20Gi
+# PostgreSQL settings added to the instance's configuration, and labels added to its Deployment and
+# pods (DD36): the payments ledger turns on logical decoding and labels its version for the diagnostics.
+postgres_extra_config: ""
+postgres_labels: {}
 
 # Generated once, on the first build, and kept in this Secret for the life of the environment.
 postgres_credentials_secret: postgres-credentials

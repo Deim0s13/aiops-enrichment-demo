@@ -1,14 +1,22 @@
 ---
-# Demo control, not part of the enrichment path: starts a payments-notify fault (DD01, DD25).
+# Demo control, not part of the enrichment path: starts a payments-notify or payments-db fault (DD01,
+# DD25, DD36).
 #   recurring  the notification template cache grows until the container is OOMKilled, and the fault
 #              resumes after every restart, until a new pod replaces it: scenario S1, where the engineer
 #              launches payments-heapdump-restart from the work note (DD35), or reset.yml does.
 #   single     the cache grows until the container is OOMKilled once; it restarts clean.
 #   throttling MessageHub refuses deliveries with HTTP 429 and confirmations queue (scenario S2). No
 #              runbook covers it. It lasts about 15 minutes, or until reset.yml or an engineer clears it.
+#   db-storage the month-end batch adds rows to the payments ledger until its volume is about 85% full,
+#              while the slot the decommissioned export left behind holds every write-ahead log segment
+#              (scenario S4). It stays until a person applies the runbook's fix, or reset.yml re-arms it.
 # Run reset.yml between scenarios, so one fault's restarts and log are not in the next one's evidence.
-# Vars: fault_scenario (survey), fault_service_url (set on the job template by phase 07).
-- name: "Demo | Trigger a payments-notify fault"
+# Vars: fault_scenario (survey); fault_service_url and fault_database, the ledger's address, database
+# and the size the batch stops at (set on the job template by phase 07). The batch signs in as
+# ledger_batch, from the job's PostgreSQL credential, which may only add month-end rows. The password
+# and the CA bundle reach PostgreSQL's client library from the credential's PGPASSWORD and
+# PGSSLROOTCERT, so no task handles them.
+- name: "Demo | Trigger a payments-notify or payments-db fault"
   hosts: localhost
   gather_facts: false
   vars:
@@ -16,8 +24,8 @@
   tasks:
     - name: Check the scenario
       ansible.builtin.assert:
-        that: fault_scenario in ['recurring', 'single', 'throttling']
-        fail_msg: "fault_scenario must be recurring, single or throttling, not {{ fault_scenario }}."
+        that: fault_scenario in ['recurring', 'single', 'throttling', 'db-storage']
+        fail_msg: "fault_scenario must be recurring, single, throttling or db-storage, not {{ fault_scenario }}."
         quiet: true
 
     - name: Start the fault
@@ -26,11 +34,41 @@
         method: POST
         status_code: [202]
         timeout: 15
+      when: fault_scenario != 'db-storage'
+
+    - name: Run the month-end batch on the payments ledger
+      community.postgresql.postgresql_query:
+        login_host: "{{ fault_database.host }}"
+        login_port: "{{ fault_database.port }}"
+        login_db: "{{ fault_database.name }}"
+        login_user: "{{ lookup('ansible.builtin.env', 'PGUSER') }}"
+        ssl_mode: verify-full
+        autocommit: true
+        query: CALL public.run_month_end_batch(%(target)s)
+        named_args:
+          target: "{{ fault_database.batch_bytes | int }}"
+      when: fault_scenario == 'db-storage'
+
+    - name: Read how much the ledger now takes
+      community.postgresql.postgresql_query:
+        login_host: "{{ fault_database.host }}"
+        login_port: "{{ fault_database.port }}"
+        login_db: "{{ fault_database.name }}"
+        login_user: "{{ lookup('ansible.builtin.env', 'PGUSER') }}"
+        ssl_mode: verify-full
+        query: SELECT pg_size_pretty(public.storage_used_bytes()) AS used
+      register: fault_ledger
+      when: fault_scenario == 'db-storage'
 
     - name: Say what happens next
       ansible.builtin.debug:
         msg: >-
-          {% if fault_scenario == 'throttling' %}
+          {% if fault_scenario == 'db-storage' %}
+          The month-end batch has finished: the payments ledger and its write-ahead log now take
+          {{ fault_ledger.query_result[0].used }}, and the slot left by the decommissioned export holds the log. The volume
+          alert fires within a few minutes and raises an incident for ACME Database Operations. Fix it by hand, from the
+          runbook the work note cites.
+          {% elif fault_scenario == 'throttling' %}
           The throttling fault has started. MessageHub refuses payments-notify's deliveries with HTTP 429, and customer
           confirmations queue; the backlog alert raises its incident in a minute or two. No runbook covers this fault.
           {% else %}

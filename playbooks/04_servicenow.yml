@@ -33,6 +33,7 @@
         name: servicenow
       vars:
         servicenow_assignment_group: "{{ demo_servicenow.assignment_group }}"
+        servicenow_other_groups: "{{ demo_servicenow.other_groups }}"
         servicenow_secret_namespace: "{{ demo_namespaces.aap }}"
         servicenow_configuration_items: "{{ demo_service_map }}"
 

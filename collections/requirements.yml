@@ -24,3 +24,7 @@ collections:
     version: "==13.5.0"
   - name: ansible.utils
     version: "==6.1.1"
+  # The database diagnostic and the demo control's batch (DD36). A community collection, not Red Hat
+  # certified or supported; PostgreSQL's client library comes from psycopg2-binary (requirements.txt).
+  - name: community.postgresql
+    version: "==4.2.0"

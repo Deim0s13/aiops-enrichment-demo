@@ -109,6 +109,8 @@
           ssl = on
           ssl_cert_file = '/etc/postgres-tls/tls.crt'
           ssl_key_file = '/etc/postgres-tls/tls.key'
+        # Settings a particular instance adds, such as the payments ledger's (DD36). Read after tls.conf.
+        zz-instance.conf: "{{ postgres_extra_config }}"
 
 # Idempotent SQL: create each role and database if missing, and set the role's password from
 # the pod's environment through a psql variable, so no password appears in this file or in
@@ -174,8 +176,7 @@
       metadata:
         name: "{{ postgres_name }}"
         namespace: "{{ postgres_namespace }}"
-        labels:
-          app: "{{ postgres_name }}"
+        labels: "{{ {'app': postgres_name} | combine(postgres_labels) }}"
       spec:
         replicas: 1
         strategy:
@@ -185,8 +186,7 @@
             app: "{{ postgres_name }}"
         template:
           metadata:
-            labels:
-              app: "{{ postgres_name }}"
+            labels: "{{ {'app': postgres_name} | combine(postgres_labels) }}"
           spec:
             containers:
               - name: postgresql

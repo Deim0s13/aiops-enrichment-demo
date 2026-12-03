@@ -52,6 +52,26 @@
             ENRICHMENT_TOKEN: !unsafe "{{ token }}"
             ENRICHMENT_CA_FILE: !unsafe "{{ tower.filename }}"
 
+      # DD36: a PostgreSQL account, passed to PostgreSQL's client library as PGUSER, PGPASSWORD and
+      # PGSSLROOTCERT, so the jobs pass no password to a module and check the server's certificate
+      # against OpenShift's service CA.
+      - name: "{{ aap_content_db_credential_type }}"
+        description: A PostgreSQL account and the CA bundle to check the server with, passed to jobs as PGUSER, PGPASSWORD and PGSSLROOTCERT.
+        kind: cloud
+        inputs:
+          fields:
+            - { id: username, type: string, label: Username }
+            - { id: password, type: string, label: Password, secret: true }
+            - { id: ca_bundle, type: string, label: CA bundle, multiline: true }
+          required: [username, password, ca_bundle]
+        injectors:
+          file:
+            template: !unsafe "{{ ca_bundle }}"
+          env:
+            PGUSER: !unsafe "{{ username }}"
+            PGPASSWORD: !unsafe "{{ password }}"
+            PGSSLROOTCERT: !unsafe "{{ tower.filename }}"
+
     aap_content_cfg_controller_execution_environments:
       - name: "{{ aap_content_ee_name }}"
         description: Built on the operator's laptop and published to the cluster registry, pinned by digest (DD17).
@@ -114,7 +134,7 @@
         credentials: ["{{ aap_content_servicenow_credential }}"]
         ask_variables_on_launch: true
 
-      # The four diagnostics (design 5.2). Read-only, bounded, and run in parallel as the aiops-diagnostics
+      # The diagnostics (design 5.2). Read-only, bounded, and run in parallel as the aiops-diagnostics
       # service account. A diagnostic that fails publishes a gap item instead, and one that runs too
       # long is stopped, so the note is written either way.
       - name: "{{ aap_content_diagnostics.pod_status }}"
@@ -165,6 +185,22 @@
         extra_vars:
           diagnostics_service_map: "{{ aap_content_service_map }}"
         ask_variables_on_launch: true
+      # DD36: the fifth diagnostic, for configuration items that are PostgreSQL databases. It finds
+      # nothing to do for any other item, so it adds no evidence to their notes.
+      - name: "{{ aap_content_diagnostics.database }}"
+        description: >-
+          Diagnostic, read-only (pg_monitor): replication slots and the log they hold, the write-ahead log, database sizes
+          and the settings that bound them.
+        playbook: automation/diagnostics/database.yml
+        organization: "{{ aap_content_organisation }}"
+        project: "{{ aap_content_project_name }}"
+        inventory: "{{ aap_content_inventory_name }}"
+        execution_environment: "{{ aap_content_ee_name }}"
+        timeout: "{{ aap_content_diagnostics_timeout }}"
+        credentials: ["{{ aap_content_diagnostics_credential }}", "{{ aap_content_db_diag_credential }}"]
+        extra_vars:
+          diagnostics_service_map: "{{ aap_content_service_map }}"
+        ask_variables_on_launch: true
 
       # The monitoring integration stand-in (DD19). Runs one job at a time, so two notifications
       # about the same problem cannot both find no incident and raise one each.
@@ -185,29 +221,32 @@
       # A demo control, not part of the enrichment path: the presenter starts the fault here.
       - name: "{{ aap_content_fault_template }}"
         description: >-
-          Starts a payments-notify fault. recurring (S1): keeps coming back until the engineer launches the catalogued job
-          from the work note. single: OOMKilled once, comes back clean. throttling: MessageHub refuses deliveries, a fault
-          with no runbook (S2). Run reset.yml between scenarios.
+          Starts a payments-notify or payments-db fault. recurring (S1): keeps coming back until the engineer launches the
+          catalogued job from the work note. single: OOMKilled once, comes back clean. throttling: MessageHub refuses
+          deliveries, a fault with no runbook (S2). db-storage (S4): the month-end batch fills the payments ledger's volume
+          while an abandoned replication slot holds its log. Run reset.yml between scenarios.
         playbook: automation/demo/trigger_fault.yml
         organization: "{{ aap_content_organisation }}"
         project: "{{ aap_content_project_name }}"
         inventory: "{{ aap_content_inventory_name }}"
         execution_environment: "{{ aap_content_ee_name }}"
+        credentials: ["{{ aap_content_db_batch_credential }}"]
         extra_vars:
           fault_service_url: "{{ aap_content_workload_url }}"
+          fault_database: "{{ aap_content_fault_database }}"
         survey_enabled: true
         survey_spec:
-          name: payments-notify fault
+          name: payments fault
           description: Which scenario to run
           spec:
             - question_name: Scenario
               question_description: >-
                 recurring (S1): keeps coming back until the engineer launches payments-heapdump-restart from the work note.
                 single: OOMKilled once, comes back clean. throttling: MessageHub refuses deliveries for about 15 minutes, a
-                fault with no runbook.
+                fault with no runbook. db-storage (S4): the payments ledger's volume fills; the fix is a person's.
               variable: fault_scenario
               type: multiplechoice
-              choices: [recurring, single, throttling]
+              choices: [recurring, single, throttling, db-storage]
               default: recurring
               required: true
 
@@ -219,11 +258,11 @@
         organization: "{{ aap_content_organisation }}"
         ask_variables_on_launch: true
         allow_simultaneous: true
-        # The diagnostics run side by side; the note waits for all four, whatever their outcome.
+        # The diagnostics run side by side; the note waits for all five, whatever their outcome.
         simplified_workflow_nodes:
           - identifier: pending
             unified_job_template: "{{ aap_content_templates.pending }}"
-            success_nodes: [pod_status, metrics, changes, logs]
+            success_nodes: [pod_status, metrics, changes, logs, database]
             failure_nodes: [unavailable]
           - identifier: pod_status
             unified_job_template: "{{ aap_content_diagnostics.pod_status }}"
@@ -236,6 +275,9 @@
             always_nodes: [note]
           - identifier: logs
             unified_job_template: "{{ aap_content_diagnostics.logs }}"
+            always_nodes: [note]
+          - identifier: database
+            unified_job_template: "{{ aap_content_diagnostics.database }}"
             always_nodes: [note]
           - identifier: note
             unified_job_template: "{{ aap_content_templates.note }}"
@@ -326,6 +368,23 @@
           instance_url: "{{ aap_content_monitoring.instance_url }}"
           username: "{{ aap_content_monitoring.username }}"
           password: "{{ aap_content_monitoring.password }}"
+      # DD36: AAP's accounts on payments-db. The server's certificate comes from OpenShift's service CA.
+      - name: "{{ aap_content_db_diag_credential }}"
+        description: The database diagnostic's account on payments-db. It holds pg_monitor only, which reads statistics and settings, not the ledger's tables.
+        organization: "{{ aap_content_organisation }}"
+        credential_type: "{{ aap_content_db_credential_type }}"
+        inputs:
+          username: aiops_diag
+          password: "{{ aap_content_db_diag_password }}"
+          ca_bundle: "{{ aap_content_service_ca }}"
+      - name: "{{ aap_content_db_batch_credential }}"
+        description: The demo control's account on payments-db. It may only run the month-end batch, which adds rows to one table.
+        organization: "{{ aap_content_organisation }}"
+        credential_type: "{{ aap_content_db_credential_type }}"
+        inputs:
+          username: ledger_batch
+          password: "{{ aap_content_db_batch_password }}"
+          ca_bundle: "{{ aap_content_service_ca }}"
 
     aap_content_cfg_eda_credentials:
       - name: "{{ aap_content_eda_aap_credential }}"

@@ -1,0 +1,47 @@
+{# payments-db's network policy and alert rule (DD36), applied by phase 08 before the database itself. #}
+{% set labels = {'app': payments_db_name, 'app.kubernetes.io/part-of': 'aiops-enrichment-demo'} %}
+# The namespace denies all ingress (phase 08's payments-notify policies). The database admits the AAP
+# namespace, where the database diagnostic and the demo control's batch run, and pods in its own
+# namespace: the application, and the setup and re-arm Jobs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-{{ payments_db_name }}-clients
+  namespace: {{ payments_db_namespace }}
+  labels: {{ labels | to_json }}
+spec:
+  podSelector:
+    matchLabels: {app: {{ payments_db_name }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ payments_db_caller_namespace }}}
+        - podSelector: {}
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+# The volume's use, from the platform's kubelet metrics. Critical: when the volume fills, PostgreSQL
+# stops and every payment that writes to the ledger fails, so it raises an incident (DD19).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ payments_db_name }}
+  namespace: {{ payments_db_namespace }}
+  labels: {{ labels | to_json }}
+spec:
+  groups:
+    - name: {{ payments_db_name }}
+      rules:
+        - alert: PaymentsDbVolumeFilling
+          expr: >-
+            max(kubelet_volume_stats_used_bytes{namespace="{{ payments_db_namespace }}", persistentvolumeclaim="{{ payments_db_name }}-data"})
+            / max(kubelet_volume_stats_capacity_bytes{namespace="{{ payments_db_namespace }}", persistentvolumeclaim="{{ payments_db_name }}-data"})
+            > {{ payments_db_alert_ratio }}
+          for: {{ payments_db_alert_for }}
+          labels: {{ payments_db_alert_labels | combine({'severity': 'critical'}) | to_json }}
+          annotations:
+            summary: "payments-db data volume is more than {{ (payments_db_alert_ratio * 100) | int }}% full"
+            description: >-
+              Volume {{ payments_db_name }}-data is {{ '{{' }} $value | humanizePercentage {{ '}}' }} full. PostgreSQL stops
+              accepting writes when it runs out of space.

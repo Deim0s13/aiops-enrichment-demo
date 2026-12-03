@@ -26,6 +26,7 @@ mock_modules:
   - kubernetes.core.k8s_log
   - servicenow.itsm.api
   - servicenow.itsm.api_info
+  - community.postgresql.postgresql_query
 
 exclude_paths:
   - .github/
