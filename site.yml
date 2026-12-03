@@ -1,5 +1,5 @@
 ---
-# Full build of a fresh demo environment. Run one phase with --tags <phase>.
+# Full build of a fresh demo environment. To run one phase, run its playbook in playbooks/.
 # playbooks/00_secrets.yml and playbooks/07_execution_environment.yml are not included: they run on
 # the laptop with ansible-playbook, outside the execution environment. Run the second before AAP content.
 

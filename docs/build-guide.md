@@ -62,21 +62,51 @@ Log in to the cluster with the administrator login from the provisioning email. 
 oc login -u admin API_URL
 ```
 
-Then copy three things from the cluster into Vault: the API URL, the cluster's CA certificate bundle and your session token. If `VAULT_TOKEN` is not set in this terminal, set it first with `read -rs VAULT_TOKEN && export VAULT_TOKEN`.
+Then copy three things from the cluster into Vault: the API URL, the cluster's CA certificate bundle and your session token. Writing to Vault needs the root token in `VAULT_TOKEN` and the `v` function. Run each command on its own. Set the root token from the file `00_secrets.yml` wrote when it first set Vault up:
+
+```bash
+export VAULT_TOKEN=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.config/aiops-demo/vault-init.json")))["root_token"])')
+```
 
 ```bash
 v() { podman exec -i -e VAULT_TOKEN aiops-demo-vault vault "$@"; }
+```
+
+**For a new environment only**, the API URL. This `put` replaces the whole `cluster` entry, so always follow it with the next two lines:
+
+```bash
 oc whoami --show-server | tr -d '\n' | v kv put -mount=aiops-demo cluster api_url=-
+```
+
+The CA bundle:
+
+```bash
 oc get cm kube-root-ca.crt -n default -o jsonpath='{.data.ca\.crt}' | v kv patch -mount=aiops-demo cluster api_ca_cert=-
+```
+
+Your session token. **On a later day with the same environment**, log in again and run only this line:
+
+```bash
 oc whoami -t | tr -d '\n' | v kv patch -mount=aiops-demo cluster api_token=-
+```
+
+Check that all three are there; this shows only their names, which should be `api_ca_cert`, `api_token` and `api_url`:
+
+```bash
+v kv get -format=json -mount=aiops-demo cluster | python3 -c 'import json,sys; print(sorted(json.load(sys.stdin)["data"]["data"]))'
+```
+
+Then clear the root token from the terminal:
+
+```bash
 unset VAULT_TOKEN
 ```
 
-`tr` removes the trailing newline, which would otherwise be stored as part of the URL and token.
+`tr` removes the trailing newline, which would otherwise be stored as part of the URL and token. If a Vault command answers `permission denied`, `VAULT_TOKEN` is not set in this terminal.
 
 The CA bundle is why the build can trust the API. RHDP gives the application routes a publicly trusted certificate, but the API on port 6443 keeps a certificate signed by the cluster's own CA, which your laptop does not know. With the bundle, the build verifies the API against that CA before it sends the token. The bundle is not a secret; it is kept in Vault because it changes with each environment.
 
-The token is an OpenShift session token and expires after 24 hours by default, so on a new day you will usually need to log in again and repeat the `api_token` line. Every cluster phase checks the token before it changes anything: it prints `Cluster API reachable; the token is accepted for admin`, or stops with a message saying the token has probably expired.
+The token is an OpenShift session token and expires after 24 hours by default, so on a new day you will usually need to log in again and repeat the `api_token` line. Every cluster phase checks the token before it changes anything: it prints `Cluster API reachable; the token is accepted for admin`, or stops with a message saying the token has probably expired. A token that is close to its 24 hours can still expire partway through a long phase, such as phase 08; if in doubt, log in again before starting one. `oc login` reuses a token that is still valid, so to be sure of a fresh one, run `oc logout` first.
 
 ## 4 Run preflight
 
@@ -552,8 +582,9 @@ podman stop aiops-demo-vault
 | "This run uses verbosity 3" | Secrets are not read at `-vvv` and above. Use `-vv` |
 | "502 Bad Gateway" from `snow_adc`, in any phase that calls ServiceNow | The PDI is asleep, waking, or unavailable on ServiceNow's side. Wake it from the developer site and wait until you can sign in to it, then rerun. If the developer site shows it offline with no way to wake it, check the ServiceNow community for a PDI outage and wait. Nothing in the build needs changing |
 | "did not accept the token", in preflight or at the start of any phase | The session token expired. Log in again and repeat the `api_token` line in step 3 |
+| `401 Unauthorized` from a Kubernetes task partway through a phase | The session token expired during the run. Log in again, repeat the `api_token` line in step 3 and rerun the phase, which is safe to rerun |
 | "Cannot reach the cluster API" | The environment is stopped, or Vault holds an earlier environment's API URL. Check the environment is running, then repeat the `api_url` line in step 3 if it changed |
-| "The API presents a certificate signed by a CA that is not publicly trusted" | The CA bundle is not in Vault. Load it with the `api_ca_cert` line in step 3 |
+| "The API presents a certificate signed by a CA that is not publicly trusted" | The CA bundle is not in Vault, often because the `api_url` line's `put` ran on its own and replaced the entry. Load it with the `api_ca_cert` line in step 3, and check all three names are there. `oc` may not show the problem: a login with `--insecure-skip-tls-verify` ("Using insecure TLS client config") never checks the certificate |
 | "The API certificate is not signed by the CA bundle" | The bundle in Vault belongs to an earlier environment. Repeat the `api_ca_cert` line in step 3. As a last resort, `-e demo_cluster_validate_certs=false` turns verification off, which sends the token to a server that has not been verified |
 | "Pods in ... hold the GPU" | A workload other than the RHDP sample holds the GPU. List its pods with `oc get pods -n` followed by the namespace in the message, and stop or delete it. If it is a sample that every environment ships, add its namespace to `demo_gpu_reclaimable_namespaces` in `inventory/group_vars/all/main.yml` |
 | "Expected Node Feature Discovery and the NVIDIA GPU Operator to be installed" | The environment does not provide the GPU stack. Check that you ordered the RHDP OpenShift AI catalogue item. Phase 01 does not install operators (DD13) |
