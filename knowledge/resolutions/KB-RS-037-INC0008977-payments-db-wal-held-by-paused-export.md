@@ -1,6 +1,6 @@
 ---
 id: KB-RS-037
-title: "Resolution: INC0008977, payments-db volume filling while a paused export's slot held the write-ahead log"
+title: "Resolution: INC0008977, payments-db data volume more than 75% full while a paused export's slot held the write-ahead log"
 type: resolution
 service: payments-db
 versions: ["16.x"]
@@ -10,7 +10,7 @@ status: approved
 approved_on: 2026-06-04
 ---
 
-# Resolution: INC0008977, payments-db volume filling while a paused export's slot held the write-ahead log
+# Resolution: INC0008977, payments-db data volume more than 75% full while a paused export's slot held the write-ahead log
 
 ## Summary
 

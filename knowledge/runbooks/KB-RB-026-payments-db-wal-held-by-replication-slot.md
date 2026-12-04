@@ -1,16 +1,16 @@
 ---
 id: KB-RB-026
-title: "payments-db: volume filling with write-ahead log held by a replication slot (PostgreSQL 16.x)"
+title: "payments-db: data volume more than 75% full, filling with write-ahead log held by a replication slot (PostgreSQL 16.x)"
 type: runbook
 service: payments-db
 versions: ["16.x"]
 owner: Database Operations
 access: internal
 status: approved
-approved_on: 2026-10-02
+approved_on: 2026-12-04
 ---
 
-# payments-db: volume filling with write-ahead log held by a replication slot (PostgreSQL 16.x)
+# payments-db: data volume more than 75% full, filling with write-ahead log held by a replication slot (PostgreSQL 16.x)
 
 ## Purpose
 
@@ -26,7 +26,7 @@ Stop the payments ledger database's volume filling before PostgreSQL runs out of
 
 ## Symptoms
 
-- The `PaymentsDbVolumeFilling` alert fires: the data volume is more than 75% full.
+- The data volume is more than 75% full and still filling: the `PaymentsDbVolumeFilling` alert fires.
 - Most of the volume is write-ahead log in `pg_wal`, not table data, and it keeps growing after checkpoints.
 - A replication slot is inactive, with no consumer connected, and holds hundreds of megabytes or more of log.
 - If the volume fills, PostgreSQL stops with `PANIC: could not write to file "pg_wal/xlogtemp...": No space left on device`, and every write to the ledger fails.
@@ -76,5 +76,6 @@ Stop the payments ledger database's volume filling before PostgreSQL runs out of
 
 | Date | Change | By |
 |---|---|---|
+| 2026-12-04 | Title and first symptom in the alert's own words, so the runbook is found from the incident | Database Operations |
 | 2026-10-02 | Added the decommissioned-consumer check and the warning against failing over, after INC0008977 | Database Operations |
 | 2026-03-11 | First version for PostgreSQL 16 on OpenShift | Database Operations |

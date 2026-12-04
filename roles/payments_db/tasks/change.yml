@@ -61,17 +61,20 @@
   register: payments_db_change_created
   when: payments_db_change_found.results[1].record | length == 0
 
+# Only the dates and the wording: ServiceNow's change model refuses a jump to Closed from whatever
+# state it created the change at ("Change Model: Check State Transition"), so the state is left as
+# ServiceNow holds it.
 - name: Re-date the change
   servicenow.itsm.api:
     instance: "{{ payments_db_sn_admin }}"
     resource: change_request
     action: patch
     sys_id: "{{ payments_db_change_found.results[1].record[0].sys_id }}"
-    data: "{{ payments_db_change_data }}"
+    data: "{{ payments_db_change_data | dict2items | selectattr('key', 'in', ['description', 'start_date', 'end_date', 'close_notes']) | items2dict }}"
   when: payments_db_change_found.results[1].record | length > 0
 
-# ServiceNow's change state model may hold a change created this way at another state; the report
-# says which, and the evidence reports it as it is.
+# ServiceNow's change model may hold a change created this way at another state than Closed; the
+# report says which, and the evidence reports it as it is. Its description says the export is retired.
 - name: Read the change back
   servicenow.itsm.api_info:
     instance: "{{ payments_db_sn_admin }}"
