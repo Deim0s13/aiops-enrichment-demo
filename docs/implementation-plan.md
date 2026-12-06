@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Version** | 0.1 draft |
-| **Date** | October 2026 |
-| **Implements** | [Implementation design](implementation-design.md) v0.1 |
-| **Status** | Draft for review |
+| **Version** | 0.6 |
+| **Date** | December 2026 |
+| **Implements** | [Implementation design](implementation-design.md) v0.6 |
+| **Status** | In use. M0 to M5 complete; M6, demo readiness, is next. The milestones below keep their dated notes as a record of how the build was proved |
 
 ## 1 Approach
 
@@ -75,6 +75,8 @@ Lessons from the first real run, now reflected in the code and the setup guide:
 | M1.10 | Rebuild from empty and time each phase. First rebuild done (2026-10-16) on a second environment, following the build guide; phases 02 and 03 took roughly 20 minutes together, not timed precisely. It found one environment difference (a standalone Authorino), now handled. Time each phase with `time` on the next rebuild | |
 
 **Exit criteria:** a request with the enrichment service's gateway key returns a model response, and the same request with no key or a revoked key is refused. AAP is licensed and reachable. Phase timings are recorded in section 7 of the design.
+
+**Status: complete, except the phase timings.** The gateway, key and refusal checks pass in phase 02, and AAP is licensed by phase 03. Every rebuild since has worked from the build guide, but phase by phase timings are still to be recorded (M1.10).
 
 **Estimate:** 2 days.
 
@@ -170,6 +172,8 @@ Lessons from the first real run, now reflected in the code and the setup guide:
 
 **Exit criteria:** scenarios S1 (level 1 only), S2, S3 and S5 pass, and every automated check in section 9 of the design passes.
 
+**Status: complete.** On a full rebuild, phase 08's scenario checks and `verify.yml` V1 to V9 all pass, and the first half of S6 runs on every phase 08 build. M4.12, the index refresh after a merge, is written but not yet run on a cluster.
+
 **Estimate:** 4 days. The corpus is the largest single task.
 
 **Decision point:** if the selected model fails the prompt injection or citation checks after tuning, try the next candidate from M1.6 before changing the design.
@@ -189,6 +193,8 @@ Lessons from the first real run, now reflected in the code and the setup guide:
 
 **Exit criteria:** scenario S1 passes in full, including recovery after the engineer launches the job. Scenario S4 passes with no change to the enrichment service.
 
+**Status: complete (2026-12-04).** Phase 08 proves both: the on-call engineer's job replaces the pod and the service stays up, and the second incident family is enriched with its runbook's fix, using content only. `verify.yml` V10, which runs the same S4 check, and the reset's quiet check (2026-12-04) are in place; V10 has still to run on a cluster.
+
 **Estimate:** 1 day.
 
 ### M6 Demo readiness
@@ -197,9 +203,9 @@ Lessons from the first real run, now reflected in the code and the setup guide:
 
 | ID | Task | Closes |
 |---|---|---|
-| M6.1 | Complete `reset.yml` and `verify.yml`, and run both on a fresh build | |
+| M6.1 | Complete `reset.yml` and `verify.yml`, and run both on a fresh build. Partly done: `reset.yml` ends by checking that nothing is running and saying what is ready (2026-12-04); `verify.yml` covers V1 to V10 | |
 | M6.2 | Time a manual diagnosis of the S1 incident by an engineer, for the side-by-side comparison | |
-| M6.3 | Write the run sheet: setup, the five scenarios, talking points, and recovery steps if something fails | |
+| M6.3 | Write the run sheet: setup, the six scenarios, talking points, and recovery steps if something fails. Includes presenter tools to break and restore enrichment for S3, which today only `verify.yml` runs | |
 | M6.4 | Record a fallback video of the full run | |
 | M6.5 | Prepare the leadership calculation: evidence-gathering minutes per incident, multiplied by monthly incident volume, with the baseline left for the customer to fill in | |
 | M6.6 | Have a colleague build and run the demo from the README alone | |
@@ -221,18 +227,20 @@ Parked for later, in no particular order. Each needs a short design note before 
 
 ## 3 Milestones and build phases
 
+The phases were renumbered by dependency during M2 (ServiceNow before AAP content, knowledge before the enrichment service); the table uses today's numbers.
+
 | Phase | M0 | M1 | M2 | M3 | M4 | M5 | M6 |
 |---|---|---|---|---|---|---|---|
 | 00 Secrets and preflight | Build | | | | | | |
 | 01 Platform | | Build | | | | | |
 | 02 OpenShift AI | | Build | | | | | |
 | 03 AAP | | Build | | | | | |
-| 04 AAP content | | | Start | Extend | | Extend | |
-| 05 Workload | | | | Build | | Extend | |
-| 06 Knowledge | | | | | Build | Extend | |
-| 07 Enrichment service | | | Skeleton | | Build | Extend | |
-| 08 ServiceNow | | | Build | Extend | | | |
-| `reset.yml` and `verify.yml` | | | Start | Extend | Extend | | Complete |
+| 04 ServiceNow | | | Build | Extend | Extend | Extend | |
+| 05 Knowledge | | | | | Build | Extend | |
+| 06 Enrichment service | | | Skeleton | | Build | | |
+| 07 AAP content | | | Build | Extend | Extend | Extend | |
+| 08 Workload | | | | Build | Extend | Extend | |
+| `reset.yml` and `verify.yml` | | | Start | Extend | Extend | Extend | Complete |
 
 ## 4 Timeline and environments
 
@@ -247,6 +255,8 @@ Demo environments expire after a fixed number of days, so the plan assumes at le
 
 If an environment expires mid-milestone, nothing is lost except in-cluster state, because everything else is in the repository. The rebuild time measured in M1 is what makes this acceptable.
 
+In practice, M0 to M5 took from early October to early December 2026, across more environments than planned: several expired or were replaced mid-milestone, and each rebuild from the build guide doubled as a test of it. The ServiceNow PDI outlives the environments, so `reset.yml` can tidy it without a cluster.
+
 ## 5 Things only the operator can do
 
 These need personal accounts or the environment, so they cannot be prepared in advance:
@@ -259,11 +269,11 @@ These need personal accounts or the environment, so they cannot be prepared in a
 
 ## 6 Risks
 
-| Risk | Effect | Response |
-|---|---|---|
-| Models-as-a-Service cannot be built reliably on the single node, or keys cannot be issued by a playbook | The kill switch and attribution story weakens | Fall back to a service account token on the `LLMInferenceService`, and record it as a deviation from ADR06 |
-| A small model does not keep to citations or resists prompt injection poorly | The trust scenario fails | Test early (M1.6), keep two candidates, and rely on service-side validation rather than the model |
-| The cluster is not reachable from ServiceNow | Push trigger cannot work | Polling fallback (DD03), decided in M1.9 |
-| Rebuild time is too long for the environment lifetime | Less time for building and rehearsal | Measure in M1.10 and act at the decision point |
-| AAP 2.7 collection or execution environment names differ from what the scaffold assumes | Early build failures | Resolve in M0.7 before any environment time is spent |
-| The corpus reads as too convenient to architects | The demo looks staged | Include near-misses and a gap, and say openly that real results depend on runbook quality |
+| Risk | Effect | Response | Outcome |
+|---|---|---|---|
+| Models-as-a-Service cannot be built reliably on the single node, or keys cannot be issued by a playbook | The kill switch and attribution story weakens | Fall back to a service account token on the `LLMInferenceService`, and record it as a deviation from ADR06 | Did not happen: MaaS builds by playbook and the key is minted without the dashboard (OI02). A Connectivity Link start-up race needs an operator restart, which phase 02 does |
+| A small model does not keep to citations or resists prompt injection poorly | The trust scenario fails | Test early (M1.6), keep two candidates, and rely on service-side validation rather than the model | Managed: Qwen3 8B under constrained output, with the service's checks and a citation check (DD31); V6 passes |
+| The cluster is not reachable from ServiceNow | Push trigger cannot work | Polling fallback (DD03), decided in M1.9 | Did not happen: the push trigger works (OI01) |
+| Rebuild time is too long for the environment lifetime | Less time for building and rehearsal | Measure in M1.10 and act at the decision point | Acceptable in practice, but not yet timed phase by phase |
+| AAP 2.7 collection or execution environment names differ from what the scaffold assumes | Early build failures | Resolve in M0.7 before any environment time is spent | Resolved in M0.7 |
+| The corpus reads as too convenient to architects | The demo looks staged | Include near-misses and a gap, and say openly that real results depend on runbook quality | Still a risk. S4 showed the other side: a correct runbook was not found until it used the alert's words (M5.5) |

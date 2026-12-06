@@ -3,7 +3,7 @@ argument_specs:
   main:
     short_description: Build an image in the cluster from a directory of this repository
     description:
-      - OpenShift Builds, Docker strategy, from the private repository with the read-only GitHub token (DD08, DD16).
+      - OpenShift Builds, Docker strategy, from the repository with the read-only GitHub token (DD08, DD16).
       - Builds only when the directory has changed since the last successful build; waits for the build.
       - Sets incluster_build_image (the image pinned by digest), incluster_build_commit and incluster_build_built.
       - Reads the cluster and source secrets from secrets_values.

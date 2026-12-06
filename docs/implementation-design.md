@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Version** | 0.1 draft |
-| **Date** | October 2026 |
+| **Version** | 0.6 |
+| **Date** | December 2026 |
 | **Implements** | Reference set 1.2: architecture on a page (executive and technical views) and technical architecture v1.2 |
 | **Platform baseline** | Red Hat Ansible Automation Platform (AAP) 2.7, Red Hat OpenShift AI Self-Managed 3.5, single-node OpenShift on an AWS g6.16xlarge instance |
-| **Status** | Draft for review. Items marked as open are listed in section 11. |
+| **Status** | Built and proved on a cluster through milestone M5 ([implementation plan](implementation-plan.md)). Items still open are listed in section 11. |
 
 ## 1 Purpose and scope
 
@@ -37,11 +37,11 @@ Status values: **Implemented** follows the reference design; **Simplified** impl
 |---|---|---|---|
 | 1 | Existing integration raises the incident and pages on-call | An Alertmanager alert raises a ServiceNow incident through a stand-in integration: an Event-Driven Ansible (EDA) rulebook activation with its own event stream, AAP user and ServiceNow identity, separate from the AI path. It keeps one incident per problem (DD19). Paging is represented by assignment to an on-call group. | Simplified |
 | 2 | Qualifying incident event reaches EDA | A ServiceNow business rule on incident insert sends the qualifying incident to an EDA event stream. A polling fallback applies where the cluster is not reachable from ServiceNow (DD03). | Implemented |
-| 3 | AAP runs scoped read diagnostics | Four read-only diagnostic job templates run within the enrichment workflow, bounded by namespace, time window, runtime and output size. Each returns evidence in a common format (section 5.2). | Implemented |
+| 3 | AAP runs scoped read diagnostics | Five read-only diagnostic job templates run within the enrichment workflow, bounded by namespace, time window, runtime and output size: pod status, metrics, recent changes and logs for every service, and a database diagnostic for PostgreSQL (DD36). Each returns evidence in a common format (section 5.2). | Implemented |
 | 4 | Enrichment retrieves knowledge and calls the model through the gateway and guardrails | The enrichment service retrieves approved passages, calls the model through the gateway with its own key, and validates the structured output and every citation. Input sanitisation and output validation run in the enrichment service; the guardrails service is not deployed (section 10). | Simplified |
 | 5 | AAP appends an AI-labelled work note, idempotent by revision | A dedicated ServiceNow identity writes the work note and two enrichment fields. The revision field prevents duplicate notes on retry. | Implemented |
 | 6 | ITSM notifies the team that enrichment is ready | A ServiceNow notification fires when the enrichment state changes to complete. | Implemented |
-| L2 | Enrichment identifies a catalogued job; engineer launches it | The work note names one job from an allowlisted catalogue, with a launch link. The engineer launches it with their own AAP account. | Implemented |
+| L2 | Enrichment identifies a catalogued job; engineer launches it | The work note names one job from an allowlisted catalogue, with a link to it in AAP. The on-call engineer launches it with their own AAP account; no AI or EDA identity can (DD35). | Implemented |
 
 ### 2.2 Principles
 
@@ -115,13 +115,16 @@ These decisions apply to the demonstration only. They do not change the referenc
 
 | Component | Label | Implemented by | Namespace | Function |
 |---|---|---|---|---|
-| Sample service | E | Java service with a memory-leak endpoint | `demo-payments` | Produces the reproducible fault |
+| Sample service | E | `payments-notify`, a Java service with memory and throttling fault endpoints and a support endpoint for heap dumps (DD35) | `demo-payments` | Produces the reproducible faults |
+| Payments ledger database | E | `payments-db`, PostgreSQL 16 from the shared PostgreSQL role, with a replication slot left by a retired export (DD36) | `demo-payments` | The second incident family: its volume fills with write-ahead log |
 | Monitoring | E | OpenShift user workload monitoring, alert rules and Alertmanager routing | `demo-payments` | Detects the fault and raises the alert |
 | Monitoring integration stand-in | E | EDA rulebook activation with its own event stream, AAP user and ServiceNow identity | `aap` | Creates the incident, standing in for the vendor integration |
 | ITSM | E | ServiceNow Personal Developer Instance (PDI) | External | Incident record, assignment and notification |
 | Event-Driven Ansible | N+C | AAP 2.7 EDA with a rulebook from the repository | `aap` | Validates qualifying events and launches the workflow |
 | Enrichment workflow and diagnostics | N+C | Automation controller with a demo collection | `aap` | Orchestration, diagnostics and ITSM updates |
-| Catalogued remediation job | N+C | Automation controller job template | `aap` | Level 2 action launched by an engineer |
+| Catalogued remediation job | N+C | Automation controller job template, run as `aiops-remediation` and recording what it did as `svc-automation` (DD35) | `aap` | Level 2 action launched by the on-call engineer |
+| Knowledge bot | C/E | GitHub App `acme-knowledge-bot`, the *Knowledge* job templates and the template check in GitHub (DD33, DD34) | `aap`, GitHub | Drafts a resolution from an engineer's notes as a pull request; a merge refreshes the index |
+| Vendor documentation | E | A fictional vendor's public documentation site (MessageHub), published behind a route (DD29) | `aiops-enrichment` | Researched fixes when no approved knowledge covers a failure |
 | Enrichment service | C | Python web service | `aiops-enrichment` | Retrieval, model call, output and citation validation |
 | Knowledge ingestion | C | Kubernetes Job using the enrichment service image, which carries the embedding model | `aiops-enrichment` | Loads the corpus from `main` into the index (DD21) |
 | Knowledge index | C/E | PostgreSQL with pgvector, its own database in the shared PostgreSQL instance | `aiops-data` | Passage storage and similarity search |
@@ -133,20 +136,23 @@ These decisions apply to the demonstration only. They do not change the referenc
 
 ```mermaid
 flowchart LR
-  APP["Sample service (E)"] -- metrics --> MON["Prometheus and Alertmanager (E)"]
+  APP["payments-notify and payments-db (E)"] -- metrics --> MON["Prometheus and Alertmanager (E)"]
   MON -- "1 alert" --> SIM["Integration stand-in (E)"]
   SIM -- "1 create incident" --> SN["ServiceNow PDI (E)"]
   SN -- "2 qualifying event" --> EDA["Event-Driven Ansible (N+C)"]
   EDA -- launch --> WF["AAP enrichment workflow (N+C)"]
-  WF -- "3 scoped reads" --> DIAG["Pod state, metrics, logs, changes"]
+  WF -- "3 scoped reads" --> DIAG["Pod state, metrics, logs, changes, database"]
   WF -- "4 evidence" --> ENR["Enrichment service (C)"]
   ENR -- query --> KB["Knowledge index (C/E)"]
+  ENR -. "no documented fix" .-> VD["Vendor documentation (E)"]
   ENR -- "keyed request" --> GW["Model gateway (N)"]
   GW --> LLM["vLLM on L4 GPU (N)"]
   ENR -. trace .-> TR["MLflow tracing (N/E)"]
   WF -- "5 work note" --> SN
   SN -- "6 notify" --> ENGR["Engineer"]
   ENGR -- "L2 launch" --> JT["Catalogued AAP job (N+C)"]
+  SN -- "resolved with Knowledge" --> BOT["Knowledge bot (C/E)"]
+  BOT -- "pull request, merged by a person" --> KB
 ```
 
 ## 5 Flow and interface contracts
@@ -246,7 +252,7 @@ Knowledge used:
   - KB-RB-014#actions-level-1: payments-notify: memory exhaustion and OOMKilled restarts (2.x on OpenShift): Actions, Level 1: ... (with KB-RB-014#symptoms)
   - ...
 Removed from the evidence before analysis: 1 card number
-References: trace tr-<id> (MLflow) | model qwen3-8b | prompt enrichment-v1 | policy policy-v1 | retrieval <version> | service 0.3.0 | tokens <n> | workflow job <id> | event <id>
+References: trace tr-<id> (MLflow) | model qwen3-8b | prompt enrichment-v6 | policy policy-v6 | retrieval <version> | service 0.8.1 | tokens <n> | workflow job <id> | event <id>
 ```
 
 The model's analysis comes first, then the documented fix, then the model's own suggestions under a low-trust heading (DD24), then what it all rests on: the evidence as the model saw it and the passages it was given. When there is no documented fix and vendor documentation was researched (DD29), a "Researched fixes (from MessageHub's documentation, fetched for this incident; NOT approved by ACME, check before acting)" section comes before the model's own suggestions, and a "Vendor documentation used" list after the knowledge used, with each page's address, its updated date and when it was fetched. The "removed" line appears only when sanitisation removed something, and says what kind, never what. The trace ID is MLflow's, so it can be searched for in MLflow's interface; if MLflow could not record the trace, the line says "trace not recorded" with the request's own ID, which the service's log carries.
@@ -277,6 +283,10 @@ The corpus is authored for the demonstration and stored in the repository. It is
 
 Each document carries labels for its ID, origin, service, product version, owner, access label, approval status and date, matching the labels described in section 7 of the technical architecture. Ingestion splits documents into passages, embeds them and stores the labels alongside each passage. Approval is represented by review of the pull request that changes the corpus.
 
+The corpus holds six runbooks and four resolutions, listed in `knowledge/README.md`. For `payments-notify` there are the current runbooks for memory exhaustion and Java heap space (KB-RB-014, KB-RB-022) with two resolutions, the connection pool near miss (KB-RB-017), the superseded 1.x runbook (KB-RB-009) and the restricted break-glass procedure (KB-SEC-003); another service's resolution (KB-RS-029) tests the service filter. For `payments-db`, scenario S4 adds a runbook and a resolution for write-ahead log held by a replication slot (KB-RB-026, KB-RS-037). New resolutions arrive through the knowledge loop (S6, DD33) and are approved in the same way, by pull request.
+
+A document is passed to the model only when one of its passages scores at least 0.72 against the evidence (DD27). S4 showed what that asks of authors: the database runbook was correct, but scored 0.70 until its title and first symptom used the alert's own words. `tools/knowledge/gate_score.py` scores a draft document against an incident's evidence inside the enrichment service's pod, so an author can check it before raising the pull request.
+
 ## 6 Identity, secrets and trust boundaries
 
 ### 6.1 Identities
@@ -302,6 +312,8 @@ Field-level access rules (ACLs) would be the usual ServiceNow control, but the P
 
 The `aiops-enrichment` and `aiops-models` namespaces apply default-deny network policies. The permitted flows are AAP to the enrichment service, the enrichment service to the gateway, knowledge index and tracing, and the gateway to the model. Outbound traffic from the model namespace is denied. OpenShift enforces these policies on a single node in the same way as on a multi-node cluster.
 
+`demo-payments` denies ingress by default too. `payments-notify` admits only AAP's jobs and user workload monitoring, and `payments-db` admits only AAP's jobs and the pods in its own namespace, on PostgreSQL's port.
+
 AAP's jobs reach the enrichment service over TLS: OpenShift's service CA issues the service's certificate for its in-cluster name, and the job checks it against the CA bundle that the AAP credential writes to a file. The job also presents the service's own API token, generated by phase 06 and held in the cluster. Phase 06 proves the policy by connecting from a namespace it must refuse.
 
 ### 6.3 Secrets
@@ -309,9 +321,10 @@ AAP's jobs reach the enrichment service over TLS: OpenShift's service CA issues 
 | Category | Examples | Source | Lifetime |
 |---|---|---|---|
 | Operator entitlements | OpenShift pull secret, AAP subscription manifest, registry token | Operator's Vault | Held by the operator; never shared |
+| Source control | The read-only GitHub token AAP syncs the project with (DD16), the knowledge bot's GitHub App ID and private key (DD33), and the operator's own token that `reset.yml` uses to remove the knowledge loop's resolutions (DD34) | Operator's Vault | Held by the operator; the bot's key is optional |
 | Environment access | Cluster API URL, token and CA bundle (the CA bundle is not secret) | Operator's Vault, updated for each environment | One environment |
 | ServiceNow administration | PDI URL and administrator credential, used only by phase 04 to create service identities | Operator's Vault | Held by the operator |
-| Generated | AAP administrator, database, gateway key, ServiceNow service identity passwords, the EDA users' passwords, the knowledge index identities' passwords, the diagnostics' 7-day service account token (also held in its AAP credential), the ServiceNow event stream token (also held in ServiceNow's REST Message), the Alertmanager event stream password (also held in the workload namespace for Alertmanager), the enrichment service's API token | Generated by the playbooks; stored as Kubernetes Secrets | One build. The PDI outlives the cluster, so phase 04 resets a ServiceNow identity's password whenever the cluster holds no stored password or the stored one no longer works |
+| Generated | AAP administrator, database, gateway key, ServiceNow service identity passwords, the EDA users' passwords, the knowledge index identities' passwords, the diagnostics' and the remediation job's 7-day service account tokens (also held in their AAP credentials), the `payments-db` accounts' passwords (also held in AAP credentials for the database diagnostic and the demo control), the ServiceNow event stream token (also held in ServiceNow's REST Message), the Alertmanager event stream password (also held in the workload namespace for Alertmanager), the enrichment service's API token | Generated by the playbooks; stored as Kubernetes Secrets | One build. The PDI outlives the cluster, so phase 04 resets a ServiceNow identity's password whenever the cluster holds no stored password or the stored one no longer works |
 
 The build reads each secret group from the operator's Vault with its own AppRole, whose policy can read only that group, so a phase holds only the secrets it asks for. Secrets never appear in the repository, the execution environment, container images, prompts, work notes or traces. Every task that handles a secret uses `no_log`, except Kubernetes tasks that receive the cluster token through `module_defaults`. `kubernetes.core` prints that token at verbosity 3 and above, so the secrets role refuses to resolve secrets at that verbosity instead. A later task that loops over a Kubernetes task's registered results would print the token at verbosity 2, so the build reduces such results to the fields it needs first. `ansible-navigator` playbook artefacts are disabled in the committed configuration, and the repository uses a gitleaks pre-commit hook with GitHub secret scanning and push protection. In production, AAP retrieves credentials from the enterprise vault through its external secret management integration [7].
 
@@ -329,7 +342,7 @@ The environment is single-node OpenShift on an AWS g6.16xlarge: 64 vCPUs, 256 Gi
 | Sample service, tracing and builds | 4 | 12 GB | The sample service is sized to fail predictably |
 | **Total** | **about 30 to 35** | **about 125 GB** | About half the instance, leaving headroom for the fault |
 
-These are planning figures, to be replaced with measured values after the first build. The L4 is allocated to vLLM only. Generation of a work note is expected to take 10 to 20 seconds, which is acceptable because enrichment is asynchronous.
+These are the planning figures; the environment has run the full demonstration within them, but they have not been replaced with measured values. The L4 is allocated to vLLM only. Generation was first expected to take 10 to 20 seconds; with five diagnostics, retrieval and the citation check (DD31) the whole enrichment takes longer, which is acceptable because enrichment is asynchronous. V9 reports the time on every run without judging it (DD32).
 
 ### 7.1 Environment baseline
 
@@ -374,7 +387,7 @@ The no-scripting rule applies to deployment and configuration. The enrichment se
 | | `reset.yml` | Returns the demonstration to a clean state between runs |
 | | `verify.yml` | Triggers the fault and checks the acceptance criteria in section 9 |
 
-The target is an empty environment to a working demonstration in under 90 minutes. Phase durations will be measured on the first build.
+The target is an empty environment to a working demonstration in under 90 minutes. Each step's typical time is in the build guide; the phases have not yet been timed end to end (implementation plan M1.10).
 
 ```text
 aiops-enrichment-demo/
@@ -411,7 +424,7 @@ The repository holds two kinds of playbook. `playbooks/` builds the environment 
 | S6 | Resolve S2 with Knowledge ticked, approve the bot's pull request, and trigger S2 again | The knowledge loop: what fixed it becomes approved knowledge, under the bank's control (DD33) | The resolution notes become a pull request by `acme-knowledge-bot` that follows the template and passes the GitHub check, noted on the incident; after a person approves and merges it and the index refreshes, the next S2 note gives a documented fix citing the new resolution. Phase 08 proves it as far as the pull request, and expects S2's documented fix once the bot's resolution is on `main` (DD34) |
 | S5 | Follow a work note to its trace | Traceability | The trace shows the prompt version, model, retrieved sources and workflow job | Governance |
 
-Scenarios S1 to S5 are presented to the audience. `verify.yml` also checks the following criteria automatically after every build (V1 to V9), drawn from the acceptance criteria in section 10 of the technical architecture:
+Scenarios S1 to S6 are presented to the audience. Phase 08 proves S1, S2, S4 and the first half of S6 on every build. `verify.yml` also checks the following criteria automatically after every build (V1 to V10), drawn from the acceptance criteria in section 10 of the technical architecture:
 
 | Check | Pass condition | Reference acceptance area |
 |---|---|---|
@@ -425,6 +438,7 @@ Scenarios S1 to S5 are presented to the audience. `verify.yml` also checks the f
 | Researched fixes | A failure no approved knowledge covers is researched in the allow-listed vendor documentation, and the note's researched fixes each cite the page they come from (phase 06 and phase 08 checks, DD29) | Evidence and AI quality |
 | Sensitive data | A test card number, an email address and a token planted in the log are redacted at the source (DD28) and found in neither the work note, the trace nor any record of the incident's AAP workflow (V7) | Evidence and AI quality |
 | Latency and cost | Time from incident to work note and the tokens used are recorded for an incident with full diagnostics, as an input to the cost per enriched incident measure; reported, not judged, failing only past a 10-minute backstop (V9, DD32) | Value measures |
+| Second incident family | S4 as phase 08 runs it: the incident reaches ACME Database Operations with the database evidence, the documented fix and no job, then the fix is applied and S4 re-armed for the next demonstration (V10, DD36) | Not applicable |
 | Citation check | Every cause, step and suggestion is checked against the sources it cites by a second model call; unsupported claims are removed and partly supported ones marked (phase 06 check, DD31) | Evidence and AI quality |
 
 ## 10 Simplifications and production considerations
@@ -441,9 +455,9 @@ Scenarios S1 to S5 are presented to the audience. `verify.yml` also checks the f
 | Knowledge approval | Pull request review | Named knowledge source approver, separate from the ingestion identity |
 | Vendor documentation | One fictional vendor's site, published in the cluster and reached through its router; an allow-list in the inventory, read directly by the enrichment service (DD29) | Outbound access through the bank's egress proxy, with the allow-list enforced there as well as in the service; each source assessed and approved by risk (licence terms, currency, how its content could be tampered with); later, governed web search or vendor MCP servers, with the same tiers of trust in the note |
 | Knowledge readiness | Corpus authored to fit the fault, so quality is higher than most real runbooks | Readiness assessed before build (technical architecture section 7); real results depend on runbook currency and CMDB accuracy |
-| Diagnostic targets | OpenShift API, metrics and ServiceNow only | Monitoring APIs, CMDB and managed targets over HTTPS, SSH or WinRM, with read-only credentials |
+| Diagnostic targets | OpenShift API, metrics, ServiceNow and one PostgreSQL database | Monitoring APIs, CMDB and managed targets over HTTPS, SSH or WinRM, with read-only credentials |
 | Guardrails | Redaction by pattern where evidence is collected (DD28), sanitisation again in the enrichment service (tokens, keys, secrets, email addresses, Luhn-valid card numbers) and output validation (DD22) | Gateway guardrails in addition to service-level validation |
-| Recommended jobs | A catalogue of three jobs in the inventory, passed to the work note job; a recommendation is advice only until M5 | Catalogue owned by the automation team in AAP, with each job's risk and approval route |
+| Recommended jobs | A catalogue of three jobs in the inventory, passed to the work note job. Only `payments-heapdump-restart` exists as a job, launched by the on-call engineer with a survey (DD35); the other two are advice only | Catalogue owned by the automation team in AAP, with each job's risk and approval route |
 | Evaluation | Fixed checks in `verify.yml` | Evaluation against human-reviewed historical incidents before each release |
 | Audit | Traces in MLflow only, best effort: an enrichment whose trace could not be recorded still writes its note, saying so (DD23) | Correlated records forwarded to SIEM and a protected archive; a decision on whether enrichment fails closed when its trace cannot be recorded |
 | Identity | Local accounts | Enterprise identity provider with MFA |

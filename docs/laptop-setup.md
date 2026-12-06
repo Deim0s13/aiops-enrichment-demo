@@ -1,6 +1,6 @@
 # Laptop setup
 
-This guide covers milestone M0: everything on the operator's laptop that must be in place before a demo environment is requested. It is written for macOS with Podman. Linux differences are noted where they matter.
+This guide covers everything on the operator's laptop that must be in place before a demo environment is requested (milestone M0, extended since for the knowledge loop). It is written for macOS with Podman. Linux differences are noted where they matter.
 
 At the end, `00_preflight.yml` passes against your own Vault with the cluster checks skipped.
 
@@ -8,7 +8,7 @@ At the end, `00_preflight.yml` passes against your own Vault with the cluster ch
 |---|---|---|
 | 1 | Tools installed and a Podman machine running | M0.4 |
 | 2 | Vault running, initialised and configured | M0.5 |
-| 3 | Your entitlements and ServiceNow credentials in Vault | M0.1 to M0.3 |
+| 3 | Your entitlements, ServiceNow credentials and GitHub tokens in Vault, and optionally the knowledge bot | M0.1 to M0.3, M4.11 |
 | 4 | The execution environment built | M0.7 |
 | 5 | Preflight passing | M0.6 |
 

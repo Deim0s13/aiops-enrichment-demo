@@ -8,7 +8,85 @@ The whole environment is built and configured with Ansible playbooks, so it can 
 
 ## How it works
 
-1. A fault in `payments-notify`, a small Java service, fires an alert in OpenShift's user workload monitoring.
+Everything except ServiceNow and GitHub runs on one single-node OpenShift cluster with one NVIDIA L4 GPU. White boxes are what this repository builds and deploys; grey ones are platform or SaaS services it configures; the red-edged groups are the Red Hat platforms. The numbers match the steps below.
+
+```mermaid
+flowchart LR
+  subgraph PAY["demo-payments"]
+    direction TB
+    APP["payments-notify<br/>Java service"]
+    DB[("payments-db<br/>PostgreSQL 16")]
+    MON["User workload monitoring<br/>Prometheus, Alertmanager"]
+  end
+
+  subgraph AAPNS["Ansible Automation Platform 2.7"]
+    direction TB
+    EDA["Event-Driven Ansible<br/>integration stand-in, trigger"]
+    WF["Enrichment workflow<br/>five read-only diagnostics,<br/>then the work note"]
+    JOB["Catalogued job<br/>heap dump and restart"]
+  end
+
+  subgraph SN["ServiceNow"]
+    INC["Incident, assigned to<br/>its CI's team"]
+  end
+
+  ENG(["On-call engineer"])
+
+  subgraph ENR["aiops-enrichment"]
+    direction TB
+    SVC["Enrichment service<br/>retrieval, schema,<br/>citation check"]
+    KB[("Knowledge index<br/>pgvector")]
+  end
+
+  subgraph RHOAI["OpenShift AI 3.5"]
+    direction TB
+    GW["Models-as-a-Service<br/>gateway"]
+    LLM["vLLM, Qwen3 8B FP8<br/>on the L4 GPU"]
+    ML["MLflow traces"]
+  end
+
+  VD["vendor-messagehub<br/>fictional vendor docs"]
+
+  subgraph GH["GitHub"]
+    direction TB
+    BOT["acme-knowledge-bot"]
+    REPO["This repository"]
+  end
+
+  APP -- metrics --> MON
+  DB -- metrics --> MON
+  MON -- "1 alert" --> EDA
+  EDA -- "2 raise" --> INC
+  INC -- "3 event" --> EDA
+  EDA -- launch --> WF
+  WF -- "4 scoped reads" --> PAY
+  WF -- "5 evidence" --> SVC
+  SVC --> KB
+  SVC -. "no documented fix" .-> VD
+  SVC -- "API key" --> GW
+  GW --> LLM
+  SVC -. trace .-> ML
+  WF -- "6 work note" --> INC
+  INC -- notify --> ENG
+  ENG -- "7 launch" --> JOB
+  JOB -- restart --> APP
+  INC -- "8 resolved,<br/>Knowledge ticked" --> BOT
+  BOT -- "pull request,<br/>merged by a person" --> REPO
+  REPO -- "index refresh" --> KB
+
+  classDef ours fill:#ffffff,stroke:#555555,color:#151515
+  classDef ext fill:#f2f2f2,stroke:#8a8a8a,color:#151515
+  class APP,DB,EDA,WF,JOB,SVC,KB,REPO,VD ours
+  class INC,BOT,MON,GW,LLM,ML ext
+  style AAPNS fill:#fdecec,stroke:#ee0000
+  style RHOAI fill:#fdecec,stroke:#ee0000
+  style PAY fill:#f5f5f5,stroke:#8a8a8a
+  style ENR fill:#f5f5f5,stroke:#8a8a8a
+  style SN fill:#eef4fb,stroke:#5b7fa6
+  style GH fill:#eef4fb,stroke:#5b7fa6
+```
+
+1. A fault in `payments-notify`, a small Java service, or in `payments-db`, its ledger database, fires an alert in OpenShift's user workload monitoring.
 2. Alertmanager posts the alert to Event-Driven Ansible. A stand-in for the bank's monitoring integration, with its own identities, raises one ServiceNow incident per service and problem.
 3. A ServiceNow business rule posts qualifying incidents to a second EDA event stream, which launches the enrichment workflow in AAP.
 4. Read-only diagnostics gather evidence in parallel: pod status, metrics, recent changes and logs, and for a database, its replication slots and write-ahead log. They run as identities that can only read.
