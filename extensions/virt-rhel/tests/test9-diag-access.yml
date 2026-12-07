@@ -1,0 +1,44 @@
+---
+# Test 9: the diagnostic identity can read VMs and what the guest agent reports through the API,
+# with no SSH, and nothing else. Port-forwarding to guests is added when test 7a needs it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aiops-virt-diag
+  namespace: virt-rhel-test
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aiops-virt-diag
+  namespace: virt-rhel-test
+rules:
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachines, virtualmachineinstances, virtualmachineinstancemigrations]
+    verbs: [get, list, watch]
+  - apiGroups: [subresources.kubevirt.io]
+    resources:
+      - virtualmachineinstances/filesystemlist
+      - virtualmachineinstances/guestosinfo
+      - virtualmachineinstances/userlist
+    verbs: [get]
+  - apiGroups: [cdi.kubevirt.io]
+    resources: [datavolumes]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims, events, pods]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aiops-virt-diag
+  namespace: virt-rhel-test
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: aiops-virt-diag
+subjects:
+  - kind: ServiceAccount
+    name: aiops-virt-diag
+    namespace: virt-rhel-test

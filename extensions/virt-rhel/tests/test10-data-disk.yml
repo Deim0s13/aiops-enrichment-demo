@@ -1,0 +1,19 @@
+---
+# Test 10: a blank data disk on storage that only one node can attach at a time (ReadWriteOnce,
+# filesystem mode). Attached to a VM, it should make the VM not live migratable, which fires the
+# shipped VMCannotBeEvicted alert while the VM's eviction strategy is LiveMigrate.
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: DataVolume
+metadata:
+  name: test10-data
+  namespace: virt-rhel-test
+spec:
+  source:
+    blank: {}
+  storage:
+    storageClassName: ocs-external-storagecluster-ceph-rbd-immediate
+    accessModes: [ReadWriteOnce]
+    volumeMode: Filesystem
+    resources:
+      requests:
+        storage: 1Gi

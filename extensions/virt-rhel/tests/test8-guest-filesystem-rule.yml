@@ -1,0 +1,22 @@
+---
+# Test 8: a rule in our own namespace can use the guest filesystem metrics that the platform collects
+# through the guest agent. The threshold is deliberately tiny so that it fires on the test VM's root
+# filesystem straight away. The extension's real rule watches /var/log at 80%.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: test8-guest-filesystem
+  namespace: virt-rhel-test
+spec:
+  groups:
+    - name: test8
+      rules:
+        - alert: Test8GuestFilesystemUsed
+          expr: >-
+            kubevirt_vmi_filesystem_used_bytes{mount_point="/"}
+            / kubevirt_vmi_filesystem_capacity_bytes{mount_point="/"} > 0.01
+          for: 1m
+          labels:
+            severity: info
+          annotations:
+            summary: "Test 8: {{ $labels.name }} has used {{ $value | humanizePercentage }} of {{ $labels.mount_point }}"
