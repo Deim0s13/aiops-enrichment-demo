@@ -1,0 +1,40 @@
+---
+# Test 7a: a pod in aap, where AAP runs its job pods, from the extension's execution environment.
+# It sleeps; the test runs test7a-in-pod.sh in it with oc exec. Delete it, its ConfigMap and the
+# secret test7a-virt when the test is done.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test7a
+  namespace: aap
+  labels:
+    app: test7a
+spec:
+  restartPolicy: Never
+  containers:
+    - name: ee
+      image: image-registry.openshift-image-registry.svc:5000/aap/aiops-demo-ee-virt:test7a
+      # args, not command: the image's entrypoint must run, as it does in an AAP job pod. It gives the
+      # pod's arbitrary user an entry in /etc/passwd, without which SSH refuses to start.
+      args: [sleep, "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumeMounts:
+        - name: virt
+          mountPath: /run/test7a
+          readOnly: true
+        - name: script
+          mountPath: /run/test7a-script
+          readOnly: true
+  volumes:
+    - name: virt
+      secret:
+        secretName: test7a-virt
+    - name: script
+      configMap:
+        name: test7a-script

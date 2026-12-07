@@ -1,0 +1,19 @@
+# The extension's execution environment: the core image, unchanged, with virtctl added so that jobs
+# can reach guests through the Virt cluster's API (DD39). The core never uses this image, so the core
+# build does not depend on the Virt cluster.
+#
+# Build from the directory that holds the virtctl binary for linux/amd64, downloaded from the Virt
+# cluster so that client and cluster versions match (see extensions/virt-rhel/tests/README.md, test 7a):
+#   podman build --platform linux/amd64 -f extensions/virt-rhel/execution-environment/Containerfile \
+#     -t localhost/aiops-demo-ee-virt:amd64 /tmp/virtctl-linux
+ARG BASE_IMAGE=localhost/aiops-demo-ee:amd64
+FROM ${BASE_IMAGE}
+
+USER root
+# SSH runs through virtctl as the proxy command. The minimal base image may not have the client.
+RUN command -v ssh >/dev/null || { microdnf install -y openssh-clients && microdnf clean all; }
+COPY --chmod=0755 virtctl /usr/local/bin/virtctl
+USER 1000
+
+LABEL io.aiops-demo.extension="virt-rhel" \
+      io.aiops-demo.purpose="Core execution environment with virtctl, for jobs that reach RHEL guests"

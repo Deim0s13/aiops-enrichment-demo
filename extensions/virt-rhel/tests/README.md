@@ -10,6 +10,9 @@ These files support the tests for the optional RHEL on OpenShift Virtualization 
 | 4 | The guest reaches console.redhat.com and registers to our account with `rhc` | the guest's shell |
 | 5 | Pods on the Virt cluster reach the internet over HTTPS, as its Alertmanager will need | `oc run` |
 | 6 | Our Hybrid Cloud Console account can create an Event-Driven Ansible integration | the console |
+| 7a | SSH and an Ansible ping reach the guest from a pod in `aap` on the demo cluster, through the Virt cluster's API, as the diagnostic identity, from the extension's execution environment | `test7a-virt-kubeconfig.sh`, `test7a-pod.yml`, `test7a-in-pod.sh`, `../execution-environment/Containerfile` |
+| 7b | An alert from `virt-rhel-test` reaches an EDA event stream on the demo cluster from the Virt cluster's platform Alertmanager, with Basic authentication | `test7b-alertmanager.sh add`, then `restore`; a temporary Basic event stream in test mode; test 10's disk to fire `VMCannotBeEvicted` |
+| 7c | A Hybrid Cloud Console notification reaches an EDA event stream on the demo cluster, through its public certificate | a temporary Token event stream in test mode, header `X-Insight-Token`, and the console's Event-Driven Ansible integration |
 | 8 | A rule in our namespace can use the guest filesystem metrics the platform collects | `test8-guest-filesystem-rule.yml`, with user workload monitoring on |
 | 9 | The diagnostic identity reads VMs and guest filesystems through the API, with no SSH, and nothing more | `test9-diag-access.yml` |
 | 10 | A ReadWriteOnce data disk makes a VM not live migratable and fires `VMCannotBeEvicted` | `test10-data-disk.yml`, `virtctl addvolume` |

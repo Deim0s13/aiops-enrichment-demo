@@ -1,6 +1,7 @@
 ---
 # Test 9: the diagnostic identity can read VMs and what the guest agent reports through the API,
-# with no SSH, and nothing else. Port-forwarding to guests is added when test 7a needs it.
+# with no SSH, and nothing else. Test 7a adds port-forwarding to its guests, so that a job can reach
+# them by SSH through the API (DD39).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -21,6 +22,8 @@ rules:
       - virtualmachineinstances/filesystemlist
       - virtualmachineinstances/guestosinfo
       - virtualmachineinstances/userlist
+      - virtualmachineinstances/portforward
+      - virtualmachines/portforward
     verbs: [get]
   - apiGroups: [cdi.kubevirt.io]
     resources: [datavolumes]
