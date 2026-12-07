@@ -1,0 +1,12 @@
+---
+# Test 3: Ansible reaches the guest through the Virt cluster's API, so nothing new is exposed.
+# virtctl runs on the laptop as the SSH proxy command and uses this terminal's KUBECONFIG.
+virt_rhel_test:
+  hosts:
+    rhel9-test:
+      ansible_user: cloud-user
+      ansible_ssh_private_key_file: ~/.ssh/aiops-virt
+      ansible_ssh_common_args: >-
+        -o ProxyCommand="virtctl port-forward --stdio=true -n virt-rhel-test vm/rhel9-test 22"
+        -o StrictHostKeyChecking=accept-new
+        -o UserKnownHostsFile=~/.ssh/aiops-virt-known_hosts

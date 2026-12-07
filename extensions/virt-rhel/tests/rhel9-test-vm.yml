@@ -1,0 +1,53 @@
+---
+# Test 2: one RHEL 9 VM from the cluster's own boot source, reachable by SSH key only.
+# The key comes from the secret virt-test-ssh, which holds ~/.ssh/aiops-virt.pub.
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: rhel9-test
+  namespace: virt-rhel-test
+  labels:
+    app: rhel9-test
+spec:
+  runStrategy: Always
+  instancetype:
+    kind: VirtualMachineClusterInstancetype
+    name: u1.medium
+  preference:
+    kind: VirtualMachineClusterPreference
+    name: rhel.9
+  dataVolumeTemplates:
+    - metadata:
+        name: rhel9-test-root
+      spec:
+        sourceRef:
+          kind: DataSource
+          name: rhel9
+          namespace: openshift-virtualization-os-images
+        storage:
+          resources:
+            requests:
+              storage: 30Gi
+  template:
+    metadata:
+      labels:
+        app: rhel9-test
+    spec:
+      domain:
+        devices: {}
+      accessCredentials:
+        - sshPublicKey:
+            source:
+              secret:
+                secretName: virt-test-ssh
+            propagationMethod:
+              noCloud: {}
+      volumes:
+        - name: rootdisk
+          dataVolume:
+            name: rhel9-test-root
+        - name: cloudinitdisk
+          cloudInitNoCloud:
+            userData: |
+              #cloud-config
+              user: cloud-user
