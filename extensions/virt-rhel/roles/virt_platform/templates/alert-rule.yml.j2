@@ -1,0 +1,35 @@
+# S7's alert (DD40): /var/log filling on a guest, from the filesystem use the guest agent reports through
+# the Virt cluster's own monitoring. Like the core's own rules, it carries ACME's labels, and the VM's
+# name becomes the service label, the configuration item the incident is raised against.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: acme-guest-storage
+  namespace: {{ virt_platform_namespace }}
+  labels:
+    app.kubernetes.io/part-of: aiops-demo-virt-rhel
+spec:
+  groups:
+    - name: acme-guest-storage
+      rules:
+        - alert: {{ virt_platform_alert.name }}
+          expr: >-
+            label_replace(
+              max by (namespace, name) (
+                kubevirt_vmi_filesystem_used_bytes{namespace="{{ virt_platform_namespace }}", mount_point="/var/log"}
+                / kubevirt_vmi_filesystem_capacity_bytes{namespace="{{ virt_platform_namespace }}", mount_point="/var/log"}
+              ),
+              "service", "$1", "name", "(.+)"
+            ) > {{ virt_platform_alert.ratio }}
+          for: {{ virt_platform_alert.for }}
+          labels:
+            severity: {{ virt_platform_alert.severity }}
+            incident_family: {{ virt_platform_alert.incident_family }}
+            team: {{ virt_platform_alert.team }}
+          annotations:
+{% raw %}
+            summary: "/var/log on {{ $labels.name }} is {{ $value | humanizePercentage }} full"
+            description: >-
+              The /var/log filesystem on the RHEL guest {{ $labels.name }} in {{ $labels.namespace }} is
+              {{ $value | humanizePercentage }} full.
+{% endraw %}

@@ -151,6 +151,7 @@ aiops-enrichment-demo/
 ├── knowledge/                        synthetic runbooks and resolutions, with approval metadata
 ├── vendor-docs/                      a fictional vendor's public documentation, which enrichment may research
 ├── tools/knowledge/                  the resolution template and the check every knowledge change must pass
+├── extensions/virt-rhel/             optional: RHEL guests on OpenShift Virtualization, and Red Hat Lightspeed, on a second environment
 ├── .github/workflows/                lint, and the knowledge template check on pull requests
 └── docs/
 ```

@@ -1,0 +1,201 @@
+---
+# Extension preflight (X0): checks the extension's secrets, its execution environment and the Virt
+# cluster before anything is built. Changes nothing. Run from the repository root:
+#   ansible-navigator run extensions/virt-rhel/00_preflight.yml --eei localhost/aiops-demo-ee-virt:latest \
+#     -i inventory/hosts.yml -i extensions/virt-rhel/inventory/hosts.yml
+
+- name: "Extension | Preflight: secrets, execution environment and the Virt cluster"
+  hosts: localhost
+  gather_facts: false
+  tags: [virt_preflight]
+
+  # The Virt cluster's credentials, as the core passes its own cluster's (see playbooks/01_platform.yml).
+  module_defaults:
+    kubernetes.core.k8s_info:
+      host: "{{ secrets_values.virt_api_url }}"
+      api_key: "{{ secrets_values.virt_api_token }}"
+      validate_certs: "{{ demo_virt_validate_certs }}"
+      ca_cert: "{{ virt_access_ca_file | default(omit) }}"
+
+  tasks:
+    - name: Resolve the extension's secrets
+      ansible.builtin.include_role:
+        name: secrets
+      vars:
+        secrets_groups: [virt, lightspeed]
+
+    - name: Report secret groups that could not be read
+      ansible.builtin.assert:
+        that: secrets_missing_groups | length == 0
+        fail_msg: >-
+          No secrets found at {{ secrets_missing_groups | map('regex_replace', '^', demo_vault_mount ~ '/') | join(', ') }}.
+          Load them as extensions/virt-rhel/README.md says.
+        quiet: true
+
+    - name: Assess the extension's secrets without revealing them
+      ansible.builtin.set_fact:
+        virt_preflight_secrets:
+          missing: >-
+            {{ demo_extension_secrets | dict2items | rejectattr('value.optional', 'defined') | map(attribute='key')
+               | reject('in', secrets_values | dict2items | selectattr('value') | map(attribute='key') | list) | list }}
+          url_ok: "{{ secrets_values.virt_api_url | default('') is match('^https://api\\.[^/]+:6443/?$') }}"
+          org_ok: "{{ secrets_values.lightspeed_org_id | default('') is match('^[0-9]+$') }}"
+      no_log: true
+
+    - name: Check the extension's secrets
+      ansible.builtin.assert:
+        that:
+          - virt_preflight_secrets.missing | length == 0
+          - virt_preflight_secrets.url_ok
+          - virt_preflight_secrets.org_ok
+        fail_msg: >-
+          {{ ('Missing: ' ~ virt_preflight_secrets.missing | join(', ') ~ '. ') if virt_preflight_secrets.missing else '' }}
+          {{ 'virt api_url should look like https://api.CLUSTER:6443. ' if not virt_preflight_secrets.url_ok else '' }}
+          {{ 'lightspeed org_id should be the organisation ID, digits only. ' if not virt_preflight_secrets.org_ok else '' }}
+        quiet: true
+
+    - name: Check access to the Virt cluster, and that this is the extension's execution environment
+      ansible.builtin.include_role:
+        name: virt_access
+      vars:
+        virt_access_validate_certs: "{{ demo_virt_validate_certs }}"
+        virt_access_namespace: "{{ demo_virt.namespace }}"
+
+    - name: Read OpenShift Virtualization's status
+      kubernetes.core.k8s_info:
+        api_version: hco.kubevirt.io/v1beta1
+        kind: HyperConverged
+        namespace: openshift-cnv
+        name: kubevirt-hyperconverged
+      register: virt_preflight_hco
+      until: virt_preflight_hco is not failed
+      retries: 3
+      delay: 5
+
+    - name: Read the RHEL 9 boot source
+      kubernetes.core.k8s_info:
+        api_version: cdi.kubevirt.io/v1beta1
+        kind: DataSource
+        namespace: "{{ demo_virt.boot_source.namespace }}"
+        name: "{{ demo_virt.boot_source.name }}"
+      register: virt_preflight_source
+      until: virt_preflight_source is not failed
+      retries: 3
+      delay: 5
+
+    - name: Read the instance type and preference
+      kubernetes.core.k8s_info:
+        api_version: instancetype.kubevirt.io/v1beta1
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
+      loop:
+        - { kind: VirtualMachineClusterInstancetype, name: "{{ demo_virt.instancetype }}" }
+        - { kind: VirtualMachineClusterPreference, name: "{{ demo_virt.preference }}" }
+      loop_control:
+        label: "{{ item.kind }} {{ item.name }}"
+      register: virt_preflight_types
+      until: virt_preflight_types is not failed
+      retries: 3
+      delay: 5
+
+    - name: Read the storage classes
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+      register: virt_preflight_storage
+      until: virt_preflight_storage is not failed
+      retries: 3
+      delay: 5
+
+    # The build changes the cluster's monitoring configuration and its platform Alertmanager's, so the
+    # token must be allowed to. Asked as the token itself, which is the identity concerned.
+    - name: Ask whether the token may change what the build changes
+      ansible.builtin.uri:
+        url: "{{ secrets_values.virt_api_url | regex_replace('/$', '') }}/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ secrets_values.virt_api_token }}"
+        body_format: json
+        body:
+          apiVersion: authorization.k8s.io/v1
+          kind: SelfSubjectAccessReview
+          spec:
+            resourceAttributes: "{{ item.attributes }}"
+        validate_certs: "{{ demo_virt_validate_certs }}"
+        ca_path: "{{ virt_access_ca_file | default(omit) }}"
+        status_code: [201]
+        timeout: 15
+      loop:
+        - { label: create namespaces, attributes: { verb: create, resource: namespaces } }
+        - { label: change the monitoring configuration, attributes: { verb: patch, resource: configmaps, namespace: openshift-monitoring } }
+        - { label: change the platform Alertmanager, attributes: { verb: patch, resource: secrets, namespace: openshift-monitoring } }
+        - { label: create VMs, attributes: { verb: create, group: kubevirt.io, resource: virtualmachines, namespace: "{{ demo_virt.namespace }}" } }
+      loop_control:
+        label: "{{ item.label }}"
+      register: virt_preflight_access
+      no_log: true
+
+    - name: Ask the Virt cluster which virtctl version it runs
+      ansible.builtin.command:
+        argv: ["{{ demo_virt_execution_environment.virtctl_path }}", "--kubeconfig={{ virt_access_kubeconfig }}", version]
+      register: virt_preflight_virtctl
+      changed_when: false
+      failed_when: false
+
+    - name: Assess what was found
+      ansible.builtin.set_fact:
+        virt_preflight:
+          api: "{{ secrets_values.virt_api_url }}"
+          hco_available: >-
+            {{ (virt_preflight_hco.resources[0].status.conditions | default([])
+                | selectattr('type', 'equalto', 'Available') | map(attribute='status') | first | default('')) == 'True'
+               if virt_preflight_hco.resources | length > 0 else false }}
+          source_ready: >-
+            {{ (virt_preflight_source.resources[0].status.conditions | default([])
+                | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | first | default('')) == 'True'
+               if virt_preflight_source.resources | length > 0 else false }}
+          types_found: "{{ virt_preflight_types.results | map(attribute='resources') | map('length') | select('>', 0) | list | length == 2 }}"
+          # A Jinja loop, because the annotation's name contains dots.
+          default_storage: >-
+            {%- set found = namespace(names=[]) -%}
+            {%- for sc in virt_preflight_storage.resources -%}
+            {%- if (sc.metadata.annotations | default({})).get('storageclass.kubernetes.io/is-default-class') == 'true' -%}
+            {%- set found.names = found.names + [sc.metadata.name] -%}
+            {%- endif -%}
+            {%- endfor -%}
+            {{ found.names | join(',') }}
+          denied: "{{ virt_preflight_access.results | rejectattr('json.status.allowed', 'equalto', true) | map(attribute='item.label') | list }}"
+          versions: >-
+            {{ virt_preflight_virtctl.stdout_lines | default([])
+               | map('regex_replace', '^(\w+) Version:.*GitVersion:"([^"]+)".*$', '\1 \2') | list }}
+      no_log: true
+
+    - name: Report the Virt cluster's state
+      ansible.builtin.assert:
+        that:
+          - virt_preflight.hco_available
+          - virt_preflight.source_ready
+          - virt_preflight.types_found
+          - virt_preflight.default_storage | split(',') | select | list | length == 1
+          - virt_preflight.denied | length == 0
+        fail_msg: >-
+          {{ 'OpenShift Virtualization is not Available. ' if not virt_preflight.hco_available else '' }}
+          {{ ('The boot source ' ~ demo_virt.boot_source.namespace ~ '/' ~ demo_virt.boot_source.name ~ ' is not ready. ')
+             if not virt_preflight.source_ready else '' }}
+          {{ ('The instance type ' ~ demo_virt.instancetype ~ ' or preference ' ~ demo_virt.preference ~ ' is missing. ')
+             if not virt_preflight.types_found else '' }}
+          {{ ('Expected one default storage class, found: ' ~ (virt_preflight.default_storage or 'none') ~ '. ')
+             if virt_preflight.default_storage | split(',') | select | list | length != 1 else '' }}
+          {{ ('The token may not: ' ~ virt_preflight.denied | join(', ') ~ '. Use a cluster administrator\'s login.')
+             if virt_preflight.denied else '' }}
+        quiet: true
+
+    - name: Report what preflight found
+      ansible.builtin.debug:
+        msg:
+          - "Virt cluster: {{ virt_preflight.api }}; OpenShift Virtualization Available; boot source
+            {{ demo_virt.boot_source.name }} ready; instance type {{ demo_virt.instancetype }} and preference {{ demo_virt.preference }}
+            found; default storage class {{ virt_preflight.default_storage }}"
+          - "virtctl: {{ virt_preflight.versions | join('; ') or 'no version reported' }}"
+          - "The token may create namespaces and VMs, and change the cluster's monitoring and Alertmanager configuration"
+          - "Lightspeed: organisation ID and activation key loaded"

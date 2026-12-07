@@ -1,0 +1,25 @@
+---
+argument_specs:
+  main:
+    short_description: Check access to the Virt cluster and prepare what virtctl needs
+    description:
+      - Writes the Virt cluster's CA bundle to a scratch file when one is loaded, checks that the API is reachable and accepts
+        the token, and, when asked, writes a kubeconfig for virtctl and checks that virtctl is present.
+      - Reads the Virt cluster's API URL, token and optional CA from secrets_values (group virt). Only status codes are shown,
+        never the token.
+      - Sets virt_access_ca_file (when a CA is loaded), virt_access_kubeconfig and virt_access_proxy_command.
+    options:
+      virt_access_validate_certs:
+        type: bool
+        required: true
+        description: Verify the Virt cluster's API certificate.
+      virt_access_namespace:
+        type: str
+        required: true
+        description: The VMs' namespace, the kubeconfig's default and the proxy command's.
+      virt_access_require_virtctl:
+        type: bool
+        description: Check for virtctl and write the kubeconfig. Off on the laptop, which builds the image that has virtctl.
+      virt_access_virtctl:
+        type: str
+        description: Where virtctl is in the extension's execution environment.

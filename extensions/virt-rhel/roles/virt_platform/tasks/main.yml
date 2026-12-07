@@ -1,0 +1,118 @@
+---
+# The Virt cluster's side of the extension, apart from the VMs (DD39, DD40).
+
+- name: Create the VMs' namespace
+  kubernetes.core.k8s:
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ virt_platform_namespace }}"
+        labels:
+          app.kubernetes.io/part-of: aiops-demo-virt-rhel
+  register: virt_platform_namespace_result
+
+- name: Create the Virt cluster identities, each allowed only what its purpose needs
+  kubernetes.core.k8s:
+    definition: "{{ lookup('ansible.builtin.template', 'identities.yml.j2') | ansible.builtin.from_yaml_all | list }}"
+  register: virt_platform_identities_result
+
+# The environment's own monitoring configuration places monitoring on its infra nodes, so the setting
+# is added to it, never written over it. Only the one key of the ConfigMap is patched.
+- name: Read the cluster's monitoring configuration
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: openshift-monitoring
+    name: cluster-monitoring-config
+  register: virt_platform_cmc
+  until: virt_platform_cmc is not failed
+  retries: 3
+  delay: 5
+
+- name: Work out the monitoring configuration with user workload monitoring on
+  ansible.builtin.set_fact:
+    virt_platform_cmc_text: "{{ virt_platform_cmc_before }}"
+    virt_platform_cmc_parsed: "{{ (virt_platform_cmc_before | ansible.builtin.from_yaml) | default({}, true) }}"
+  vars:
+    virt_platform_cmc_before: >-
+      {{ (virt_platform_cmc.resources[0].data | default({}))['config.yaml'] | default('')
+         if virt_platform_cmc.resources | length > 0 else '' }}
+
+- name: Turn on user workload monitoring, keeping the rest of the configuration as it is
+  kubernetes.core.k8s:
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-monitoring-config
+        namespace: openshift-monitoring
+      data:
+        # Double-quoted, so that YAML turns \n into a newline; Jinja leaves it as written in a block scalar.
+        config.yaml: "{{ virt_platform_cmc_text | regex_replace('(?m)^enableUserWorkload:.*$', 'enableUserWorkload: true')
+          if 'enableUserWorkload' in virt_platform_cmc_parsed else 'enableUserWorkload: true\n' ~ virt_platform_cmc_text }}"
+  when: not (virt_platform_cmc_parsed.enableUserWorkload | default(false) | bool)
+  register: virt_platform_uwm_result
+
+- name: Read the monitoring configuration back
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: openshift-monitoring
+    name: cluster-monitoring-config
+  register: virt_platform_cmc_after
+  until: virt_platform_cmc_after is not failed
+  retries: 3
+  delay: 5
+
+- name: Check that user workload monitoring is on and nothing else changed
+  ansible.builtin.assert:
+    that:
+      - virt_platform_cmc_after_parsed.enableUserWorkload | default(false) | bool
+      - virt_platform_cmc_parsed.keys() | difference(virt_platform_cmc_after_parsed.keys()) | length == 0
+      - >-
+        virt_platform_cmc_parsed | dict2items | rejectattr('key', 'equalto', 'enableUserWorkload')
+        | items2dict == virt_platform_cmc_after_parsed | dict2items | rejectattr('key', 'equalto', 'enableUserWorkload') | items2dict
+    fail_msg: >-
+      The cluster's monitoring configuration does not read back as expected: user workload monitoring
+      {{ 'is on' if virt_platform_cmc_after_parsed.enableUserWorkload | default(false) | bool else 'is still off' }},
+      and its other settings {{ 'changed' if virt_platform_cmc_parsed | dict2items | rejectattr('key', 'equalto', 'enableUserWorkload')
+      | items2dict != virt_platform_cmc_after_parsed | dict2items | rejectattr('key', 'equalto', 'enableUserWorkload') | items2dict
+      else 'are as they were' }}.
+    quiet: true
+  vars:
+    virt_platform_cmc_after_parsed: >-
+      {{ ((virt_platform_cmc_after.resources[0].data | default({}))['config.yaml'] | default('') | ansible.builtin.from_yaml)
+         | default({}, true) }}
+
+- name: Wait for user workload monitoring's rule evaluator
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: StatefulSet
+    namespace: openshift-user-workload-monitoring
+    name: thanos-ruler-user-workload
+  register: virt_platform_ruler
+  until: >-
+    virt_platform_ruler is not failed and virt_platform_ruler.resources | length > 0
+    and virt_platform_ruler.resources[0].status.readyReplicas | default(0) | int > 0
+  retries: 30
+  delay: 10
+
+- name: Add S7's alert rule
+  kubernetes.core.k8s:
+    definition: "{{ lookup('ansible.builtin.template', 'alert-rule.yml.j2') | ansible.builtin.from_yaml }}"
+  register: virt_platform_rule_result
+
+- name: Report what was found and changed
+  ansible.builtin.set_fact:
+    virt_platform_report:
+      - "Namespace {{ virt_platform_namespace }} {{ 'created' if virt_platform_namespace_result.changed else 'in place' }}"
+      - >-
+        Identities {{ virt_platform_identities.values() | join(', ') }}
+        {{ 'created or updated' if virt_platform_identities_result.changed else 'in place' }}, each with its own role
+      - >-
+        User workload monitoring {{ 'turned on, added to' if virt_platform_uwm_result is changed else 'already on in' }}
+        the cluster's monitoring configuration, whose other settings are unchanged
+      - >-
+        Alert rule {{ virt_platform_alert.name }} (/var/log above {{ (virt_platform_alert.ratio * 100) | int }}% for
+        {{ virt_platform_alert.for }}) {{ 'added or updated' if virt_platform_rule_result.changed else 'in place' }}

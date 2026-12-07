@@ -1,0 +1,37 @@
+---
+argument_specs:
+  main:
+    short_description: Configure one RHEL guest of the extension
+    description:
+      - Runs on the guest, reached through the Virt cluster's API, as the image's own account with sudo.
+      - Moves /var/log to its own disk where the VM has one (DD40), creates the guest accounts with their keys and exact sudo
+        rules (DD39), installs the statements service on the app guest (S7), registers the guest with Red Hat Lightspeed, and
+        on the app guest installs YARA, ACME's signature and the scan settings (S9, DD42).
+      - Reads the Lightspeed organisation ID and activation key from secrets_values on localhost (group lightspeed).
+    options:
+      rhel_guest_role:
+        type: str
+        required: true
+        choices: [app, batch]
+        description: The guest's role.
+      rhel_guest_varlog:
+        type: bool
+        required: true
+        description: Whether the VM has a separate /var/log disk, with serial varlog.
+      rhel_guest_accounts:
+        type: list
+        elements: dict
+        required: true
+        description: The guest accounts, each with name, purpose, groups and sudo (exact commands).
+      rhel_guest_public_keys:
+        type: dict
+        required: true
+        description: Each account's public key, by account name.
+      rhel_guest_statements:
+        type: dict
+        required: true
+        description: The statements service's settings.
+      rhel_guest_malware:
+        type: dict
+        required: true
+        description: ACME's signature and the scan's settings.

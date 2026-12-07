@@ -1,0 +1,50 @@
+#!/usr/bin/python3
+"""The fictional ACME statements service (S7). Managed by the aiops-enrichment-demo build.
+
+Writes a status line every few seconds. While the debug flag exists, as the change "Enable debug
+logging on acme-statements for a vendor case" left it, it also writes debug output fast, until the
+filesystem holding the log reaches its ceiling, so the demonstration never fills the disk completely.
+The log is opened for each write, so logrotate can move it at any time.
+"""
+import datetime
+import os
+import time
+
+LOG = "{{ rhel_guest_statements.log_dir }}/statements.log"
+DEBUG_FLAG = "{{ rhel_guest_statements.debug_flag }}"
+INFO_INTERVAL = {{ rhel_guest_statements.info_interval_seconds }}
+DEBUG_BYTES_PER_SECOND = {{ rhel_guest_statements.debug_mib_per_second }} * 1024 * 1024
+CEILING = {{ rhel_guest_statements.ceiling_ratio }}
+TICK = 0.25
+
+
+def used_ratio(path):
+    stats = os.statvfs(os.path.dirname(path))
+    return 1 - stats.f_bavail / stats.f_blocks if stats.f_blocks else 0.0
+
+
+def write(lines):
+    with open(LOG, "a", encoding="utf-8") as log:
+        log.write(lines)
+
+
+def main():
+    last_info = 0.0
+    batch = 0
+    while True:
+        now = time.time()
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
+        if now - last_info >= INFO_INTERVAL:
+            write(f"{stamp} INFO statements: run queue healthy, 0 statements waiting\n")
+            last_info = now
+        if os.path.exists(DEBUG_FLAG) and used_ratio(LOG) < CEILING:
+            batch += 1
+            line = (f"{stamp} DEBUG statements.render batch={batch} template=monthly-summary "
+                    f"vendor-trace={'0123456789abcdef' * 12}\n")
+            count = max(1, int(DEBUG_BYTES_PER_SECOND * TICK / len(line)))
+            write(line * count)
+        time.sleep(TICK)
+
+
+if __name__ == "__main__":
+    main()

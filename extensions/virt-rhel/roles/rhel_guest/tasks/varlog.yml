@@ -1,0 +1,95 @@
+---
+# /var/log on its own disk (DD40), as a bank's standard build usually has it, so that S7 fills /var/log
+# and not the root filesystem the guest agent, SSH and rhc depend on. Done once; a rerun finds it mounted.
+
+- name: Check whether /var/log is already its own filesystem
+  ansible.builtin.command:
+    argv: [findmnt, --noheadings, --output, SOURCE, --mountpoint, /var/log]
+  register: rhel_guest_varlog_mount
+  changed_when: false
+  failed_when: rhel_guest_varlog_mount.rc not in [0, 1]
+
+- name: Move /var/log to its own disk
+  when: rhel_guest_varlog_mount.rc != 0
+  block:
+    - name: Find the /var/log disk by its serial
+      ansible.builtin.stat:
+        path: /dev/disk/by-id/virtio-varlog
+      register: rhel_guest_varlog_disk
+
+    - name: Check that the disk is there
+      ansible.builtin.assert:
+        that: rhel_guest_varlog_disk.stat.exists
+        fail_msg: The VM has no disk with serial varlog; check the VM's definition.
+        quiet: true
+
+    - name: Read the disk's filesystem, if any
+      ansible.builtin.command:
+        argv: [blkid, --output, value, --match-tag, TYPE, /dev/disk/by-id/virtio-varlog]
+      register: rhel_guest_varlog_fs
+      changed_when: false
+      failed_when: rhel_guest_varlog_fs.rc not in [0, 2]
+
+    - name: Make an XFS filesystem on the disk
+      ansible.builtin.command:
+        argv: [mkfs.xfs, -L, acme-varlog, /dev/disk/by-id/virtio-varlog]
+      when: rhel_guest_varlog_fs.stdout | trim != 'xfs'
+      changed_when: true
+
+    - name: Create a mount point for the copy
+      ansible.builtin.file:
+        path: /mnt/acme-varlog
+        state: directory
+        mode: "0755"
+
+    - name: Mount the new filesystem for the copy
+      ansible.builtin.command:
+        argv: [mount, /dev/disk/by-id/virtio-varlog, /mnt/acme-varlog]
+      changed_when: true
+
+    # The journal moves to /run while /var/log changes underneath it, and back afterwards.
+    - name: Move the journal off /var/log for now
+      ansible.builtin.command:
+        argv: [journalctl, --relinquish-var]
+      changed_when: true
+
+    - name: Copy /var/log to the new filesystem
+      ansible.builtin.command:
+        argv: [cp, -a, /var/log/., /mnt/acme-varlog/]
+      changed_when: true
+
+    - name: Unmount the copy
+      ansible.builtin.command:
+        argv: [umount, /mnt/acme-varlog]
+      changed_when: true
+
+    - name: Mount the new filesystem at /var/log at every boot
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^LABEL=acme-varlog\s'
+        line: "LABEL=acme-varlog /var/log xfs defaults 0 0"
+
+    - name: Reload systemd for the new mount
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Mount /var/log
+      ansible.builtin.command:
+        argv: [mount, /var/log]
+      changed_when: true
+
+    - name: Restore /var/log's SELinux labels
+      ansible.builtin.command:
+        argv: [restorecon, -R, /var/log]
+      changed_when: true
+
+    - name: Move the journal back to /var/log
+      ansible.builtin.command:
+        argv: [journalctl, --flush]
+      changed_when: true
+
+    - name: Restart the system logger, so it writes to the new /var/log
+      ansible.builtin.systemd_service:
+        name: rsyslog
+        state: restarted
+      failed_when: false

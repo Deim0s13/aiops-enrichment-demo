@@ -1,0 +1,20 @@
+---
+# One RHEL guest of the extension. Every step checks the guest's state first, so reruns change nothing.
+
+- name: Give /var/log its own disk
+  ansible.builtin.include_tasks: varlog.yml
+  when: rhel_guest_varlog | bool
+
+- name: Create the guest accounts
+  ansible.builtin.include_tasks: accounts.yml
+
+- name: Install the statements service
+  ansible.builtin.include_tasks: statements.yml
+  when: rhel_guest_role == 'app'
+
+- name: Register with Red Hat Lightspeed
+  ansible.builtin.include_tasks: lightspeed.yml
+
+- name: Set up malware detection with ACME's signature
+  ansible.builtin.include_tasks: malware.yml
+  when: rhel_guest_role == 'app'

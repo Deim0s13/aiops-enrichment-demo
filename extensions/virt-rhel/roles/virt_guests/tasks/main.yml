@@ -1,0 +1,181 @@
+---
+# The extension's VMs (DD40 to DD43) and their SSH keys (DD39).
+
+- name: Read the guests' SSH keys
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    namespace: "{{ virt_guests_namespace }}"
+    name: aiops-guest-keys
+  register: virt_guests_keys_secret
+  until: virt_guests_keys_secret is not failed
+  retries: 3
+  delay: 5
+  no_log: true
+
+- name: Find the keys already generated
+  ansible.builtin.set_fact:
+    virt_guests_keys: {}
+    virt_guests_data: "{{ (virt_guests_keys_secret.resources[0].data | default({})) if virt_guests_keys_secret.resources | length > 0 else {} }}"
+  no_log: true
+
+- name: Keep each key already generated, private and public
+  ansible.builtin.set_fact:
+    virt_guests_keys: "{{ virt_guests_keys | combine({item: [virt_guests_data[item] | b64decode, virt_guests_data[item ~ '.pub'] | b64decode]}) }}"
+  loop: >-
+    {{ virt_guests_data.keys() | reject('search', '\.pub$') | list
+       | intersect(virt_guests_data.keys() | select('search', '\.pub$') | map('regex_replace', '\.pub$', '') | list) }}
+  no_log: true
+
+- name: Work out which keys are still needed
+  ansible.builtin.set_fact:
+    virt_guests_missing_keys: "{{ (['build'] + virt_guests_accounts) | reject('in', virt_guests_keys.keys() | list) | list }}"
+
+- name: Create a scratch folder for the keys
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: -guest-keys
+  register: virt_guests_keydir
+  changed_when: false
+
+- name: Generate the missing keys
+  when: virt_guests_missing_keys | length > 0
+  block:
+    - name: Generate a key for each account that has none
+      ansible.builtin.command:
+        argv: [ssh-keygen, -q, -t, ed25519, -N, "", -C, "{{ item }}@{{ virt_guests_namespace }}", -f, "{{ virt_guests_keydir.path }}/new-{{ item }}"]
+      loop: "{{ virt_guests_missing_keys }}"
+      changed_when: true
+
+    - name: Add the new keys to the others
+      ansible.builtin.set_fact:
+        virt_guests_keys: >-
+          {{ virt_guests_keys | combine({item: [
+               lookup('ansible.builtin.file', virt_guests_keydir.path ~ '/new-' ~ item, rstrip=false),
+               lookup('ansible.builtin.file', virt_guests_keydir.path ~ '/new-' ~ item ~ '.pub', rstrip=false)]}) }}
+      loop: "{{ virt_guests_missing_keys }}"
+      no_log: true
+
+    - name: Remove the new keys' files
+      ansible.builtin.file:
+        path: "{{ virt_guests_keydir.path }}/new-{{ item.0 }}{{ item.1 }}"
+        state: absent
+      loop: "{{ virt_guests_missing_keys | product(['', '.pub']) | list }}"
+      changed_when: false
+
+- name: Keep the keys in the VMs' namespace
+  kubernetes.core.k8s:
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: aiops-guest-keys
+        namespace: "{{ virt_guests_namespace }}"
+        labels:
+          app.kubernetes.io/part-of: aiops-demo-virt-rhel
+      type: Opaque
+      stringData: >-
+        {{ dict(virt_guests_keys.keys() | zip(virt_guests_keys.values() | map('first')))
+           | combine(dict(virt_guests_keys.keys() | map('regex_replace', '$', '.pub') | zip(virt_guests_keys.values() | map('last')))) }}
+  when: virt_guests_missing_keys | length > 0
+  no_log: true
+
+# accessCredentials put this key on the image's own account at first boot, for the build only.
+- name: Give the VMs the build's public key
+  kubernetes.core.k8s:
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: aiops-guest-bootstrap
+        namespace: "{{ virt_guests_namespace }}"
+        labels:
+          app.kubernetes.io/part-of: aiops-demo-virt-rhel
+      type: Opaque
+      stringData:
+        build.pub: "{{ virt_guests_keys.build[1] }}"
+  no_log: true
+
+- name: Write the private keys to scratch files for this run
+  ansible.builtin.copy:
+    content: "{{ virt_guests_keys[item][0] | trim }}\n"
+    dest: "{{ virt_guests_keydir.path }}/{{ item }}"
+    mode: "0600"
+  loop: "{{ ['build'] + virt_guests_accounts }}"
+  changed_when: false
+  no_log: true
+
+- name: Record the key files and public keys
+  ansible.builtin.set_fact:
+    virt_guests_key_files: "{{ virt_guests_key_files | default({}) | combine({item: virt_guests_keydir.path ~ '/' ~ item}) }}"
+    virt_guests_public_keys: "{{ virt_guests_public_keys | default({}) | combine({item: virt_guests_keys[item][1] | trim}) }}"
+  loop: "{{ ['build'] + virt_guests_accounts }}"
+
+- name: Create the VMs
+  kubernetes.core.k8s:
+    definition: "{{ lookup('ansible.builtin.template', 'vm.yml.j2') | ansible.builtin.from_yaml }}"
+  loop: "{{ virt_guests_vms }}"
+  loop_control:
+    loop_var: vm
+    label: "{{ vm.name }}"
+  register: virt_guests_vm_results
+
+- name: Reduce what creating the VMs reported
+  ansible.builtin.set_fact:
+    virt_guests_vms_changed: "{{ virt_guests_vm_results.results | selectattr('changed') | map(attribute='vm.name') | list }}"
+  no_log: true
+
+- name: Wait for each VM to run with its guest agent connected
+  kubernetes.core.k8s_info:
+    api_version: kubevirt.io/v1
+    kind: VirtualMachineInstance
+    namespace: "{{ virt_guests_namespace }}"
+    name: "{{ vm.name }}"
+  loop: "{{ virt_guests_vms }}"
+  loop_control:
+    loop_var: vm
+    label: "{{ vm.name }}"
+  register: virt_guests_vmi
+  until: >-
+    virt_guests_vmi is not failed and virt_guests_vmi.resources | length > 0
+    and virt_guests_vmi.resources[0].status.phase | default('') == 'Running'
+    and (virt_guests_vmi.resources[0].status.conditions | default([])
+         | selectattr('type', 'equalto', 'AgentConnected') | selectattr('status', 'equalto', 'True') | list | length > 0)
+  retries: "{{ virt_guests_ready_retries }}"
+  delay: 10
+
+- name: Add the VMs to this run's inventory, reached through the Virt cluster's API
+  ansible.builtin.add_host:
+    name: "{{ vm.name }}"
+    groups: [virt_guests]
+    acme_role: "{{ vm.role }}"
+    acme_varlog: "{{ vm.varlog_gib is defined }}"
+    ansible_connection: ssh
+    ansible_user: "{{ virt_guests_guest_user }}"
+    ansible_become: true
+    ansible_python_interpreter: "{{ virt_guests_guest_python }}"
+    ansible_ssh_private_key_file: "{{ virt_guests_key_files.build }}"
+    ansible_ssh_common_args: >-
+      -o ProxyCommand="{{ virt_guests_proxy_command }} vm/{{ vm.name }} 22"
+      -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={{ virt_guests_keydir.path }}/known_hosts
+  loop: "{{ virt_guests_vms }}"
+  loop_control:
+    loop_var: vm
+    label: "{{ vm.name }}"
+  changed_when: false
+
+- name: Record the known hosts file for this run
+  ansible.builtin.set_fact:
+    virt_guests_known_hosts: "{{ virt_guests_keydir.path }}/known_hosts"
+
+- name: Report what was found and changed
+  ansible.builtin.set_fact:
+    virt_guests_report:
+      - >-
+        SSH keys: {{ ('generated for ' ~ virt_guests_missing_keys | join(', ')) if virt_guests_missing_keys
+        else 'in place' }} for the build and {{ virt_guests_accounts | join(', ') }}, kept in the Secret aiops-guest-keys in
+        {{ virt_guests_namespace }}
+      - >-
+        VMs {{ virt_guests_vms | map(attribute='name') | join(', ') }}
+        ({{ ('created or updated: ' ~ virt_guests_vms_changed | join(', ')) if virt_guests_vms_changed else 'in place' }})
+        running, with their guest agents connected

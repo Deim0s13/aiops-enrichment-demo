@@ -1,0 +1,51 @@
+---
+argument_specs:
+  main:
+    short_description: Prove the extension's Virt platform and guests by acting as each identity
+    description:
+      - Acts as each Virt cluster identity and guest account, tries what it must and must not be able to do, and reads the
+        outcome back from the cluster or the guest (AGENTS.md). Collects the guests' own checks from rhel_guest.
+      - Uses the build's Virt cluster token from secrets_values (group virt) to mint ten-minute tokens for the identities,
+        and the scratch key files from virt_guests. Sets virt_checks_results and virt_checks_report.
+    options:
+      virt_checks_namespace:
+        type: str
+        required: true
+        description: The VMs' namespace.
+      virt_checks_identities:
+        type: dict
+        required: true
+        description: Service account names, by purpose.
+      virt_checks_app_vm:
+        type: str
+        required: true
+        description: The app guest, which has /var/log on its own disk and runs the statements service.
+      virt_checks_vms:
+        type: list
+        elements: str
+        required: true
+        description: All the VMs' names.
+      virt_checks_key_files:
+        type: dict
+        required: true
+        description: Scratch private key files, by account name.
+      virt_checks_proxy_command:
+        type: str
+        required: true
+        description: The SSH proxy command through the Virt cluster's API, without vm/NAME 22.
+      virt_checks_known_hosts:
+        type: str
+        required: true
+        description: The run's known hosts file.
+      virt_checks_alert:
+        type: str
+        required: true
+        description: The name of S7's alert rule.
+      virt_checks_service:
+        type: str
+        required: true
+        description: The statements service's name.
+      virt_checks_validate_certs:
+        type: bool
+        required: true
+        description: Verify the Virt cluster's certificates.

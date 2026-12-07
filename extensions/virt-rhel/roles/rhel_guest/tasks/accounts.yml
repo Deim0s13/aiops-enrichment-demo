@@ -1,0 +1,53 @@
+---
+# The guest accounts (DD39). Each logs in only with its own key, and may run only the exact commands
+# listed for it as root. Proved by the checks, which try what each account must not do.
+
+- name: Create each account
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    comment: "{{ item.purpose }}"
+    groups: "{{ item.groups }}"
+    append: true
+    shell: /bin/bash
+    password: "!"
+    update_password: always
+  loop: "{{ rhel_guest_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Create each account's SSH folder
+  ansible.builtin.file:
+    path: "/home/{{ item.name }}/.ssh"
+    state: directory
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0700"
+  loop: "{{ rhel_guest_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Allow each account its own key only
+  ansible.builtin.copy:
+    content: "{{ rhel_guest_public_keys[item.name] }}\n"
+    dest: "/home/{{ item.name }}/.ssh/authorized_keys"
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0600"
+  loop: "{{ rhel_guest_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Allow each account its exact commands as root, and nothing else
+  ansible.builtin.copy:
+    content: |
+      # {{ item.purpose }}. Managed by the aiops-enrichment-demo build.
+      Defaults:{{ item.name }} !requiretty
+      {{ item.name }} ALL=(root) NOPASSWD: {{ item.sudo | join(', ') }}
+    dest: "/etc/sudoers.d/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+  loop: "{{ rhel_guest_accounts | selectattr('sudo') | list }}"
+  loop_control:
+    label: "{{ item.name }}"

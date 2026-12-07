@@ -1,0 +1,17 @@
+# The fictional ACME statements service (S7). Managed by the aiops-enrichment-demo build.
+[Unit]
+Description=ACME statements service
+After=network-online.target var-log.mount
+
+[Service]
+User={{ rhel_guest_statements.user }}
+Group={{ rhel_guest_statements.user }}
+ExecStart=/usr/bin/python3 {{ rhel_guest_statements.app_dir }}/statements.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths={{ rhel_guest_statements.log_dir }}
+
+[Install]
+WantedBy=multi-user.target

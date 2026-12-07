@@ -1,0 +1,3 @@
+---
+# A new VM clones its root disk first, which can take several minutes on a fresh cluster.
+virt_guests_ready_retries: 90

@@ -1,11 +1,10 @@
-# The extension's execution environment: the core image, unchanged, with virtctl added so that jobs
-# can reach guests through the Virt cluster's API (DD39). The core never uses this image, so the core
-# build does not depend on the Virt cluster.
+# The extension's execution environment: the core image, unchanged, with virtctl and the SSH client
+# added, so that the extension's playbooks and jobs can reach guests through the Virt cluster's API
+# (DD39). The core never uses this image, so the core build does not depend on the Virt cluster.
 #
-# Build from the directory that holds the virtctl binary for linux/amd64, downloaded from the Virt
-# cluster so that client and cluster versions match (see extensions/virt-rhel/tests/README.md, test 7a):
-#   podman build --platform linux/amd64 -f extensions/virt-rhel/execution-environment/Containerfile \
-#     -t localhost/aiops-demo-ee-virt:amd64 /tmp/virtctl-linux
+# Built by extensions/virt-rhel/00_execution_environment.yml, which downloads virtctl for Linux from the
+# Virt cluster, so that client and cluster versions match, into the build folder beside this file, and
+# builds it for the laptop (latest) and the cluster (amd64).
 ARG BASE_IMAGE=localhost/aiops-demo-ee:amd64
 FROM ${BASE_IMAGE}
 

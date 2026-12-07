@@ -1,0 +1,187 @@
+---
+# The extension's execution environment (DD39), built on the laptop like the core's. virtctl comes from
+# the Virt cluster itself, so that client and cluster versions always match.
+
+- name: Read what the laptop is
+  ansible.builtin.setup:
+    gather_subset: [min]
+
+- name: Work out the laptop's architecture
+  ansible.builtin.set_fact:
+    virt_ee_native_arch: "{{ {'x86_64': 'amd64', 'amd64': 'amd64', 'arm64': 'arm64', 'aarch64': 'arm64'}[ansible_facts['architecture']] | default('') }}"
+
+- name: Check the laptop's architecture is one virtctl is built for
+  ansible.builtin.assert:
+    that: virt_ee_native_arch | length > 0
+    fail_msg: "This laptop's architecture, {{ ansible_facts['architecture'] }}, is not one virtctl is built for."
+    quiet: true
+
+- name: Look for the core execution environment, both tags
+  containers.podman.podman_image_info:
+    name:
+      - "{{ virt_ee_base_image }}:latest"
+      - "{{ virt_ee_base_image }}:amd64"
+  register: virt_ee_base_info
+
+- name: Check that both core images exist
+  ansible.builtin.assert:
+    that: virt_ee_base_info.images | length == 2
+    fail_msg: >-
+      The core execution environment must be built first, as {{ virt_ee_base_image }}:latest and :amd64
+      (docs/laptop-setup.md, step 4). Found: {{ virt_ee_base_info.images | map(attribute='RepoTags') | flatten | join(', ') or 'neither' }}.
+    quiet: true
+
+- name: Read virtctl's downloads from the Virt cluster
+  ansible.builtin.uri:
+    url: "{{ secrets_values.virt_api_url | regex_replace('/$', '') }}/apis/console.openshift.io/v1/consoleclidownloads/{{ virt_ee_download_name }}"
+    headers:
+      Authorization: "Bearer {{ secrets_values.virt_api_token }}"
+    validate_certs: "{{ virt_ee_validate_certs }}"
+    ca_path: "{{ virt_access_ca_file | default(omit) }}"
+    timeout: 20
+  register: virt_ee_downloads
+  until: virt_ee_downloads is not failed
+  retries: 3
+  delay: 5
+  no_log: true
+
+- name: Find the Linux downloads for each architecture needed
+  ansible.builtin.set_fact:
+    # latest is the laptop's own image, amd64 the cluster's, as for the core image.
+    virt_ee_builds:
+      - { tag: amd64, arch: amd64, base_tag: amd64 }
+      - { tag: latest, arch: "{{ virt_ee_native_arch }}", base_tag: latest }
+    virt_ee_links: "{{ virt_ee_downloads.json.spec.links | map(attribute='href') | list }}"
+
+- name: Pick the download for each architecture
+  ansible.builtin.set_fact:
+    virt_ee_url_by_arch:
+      amd64: "{{ virt_ee_links | select('search', '/amd64/linux/') | first | default('') }}"
+      arm64: "{{ virt_ee_links | select('search', '/arm64/linux/') | first | default('') }}"
+
+- name: Check that the Virt cluster offers virtctl for each architecture needed
+  ansible.builtin.assert:
+    that: virt_ee_url_by_arch[item] | length > 0
+    fail_msg: >-
+      The Virt cluster offers no virtctl for Linux on {{ item }} (it offers: {{ virt_ee_links | join(', ') }}).
+      {{ 'On an Apple silicon laptop, run the extension with the amd64 image instead: --eei localhost/aiops-demo-ee-virt:amd64.'
+         if item == 'arm64' else '' }}
+    quiet: true
+  loop: "{{ virt_ee_builds | map(attribute='arch') | unique | list }}"
+
+- name: Create a build folder for each image
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: "-virt-ee-{{ item.tag }}"
+  loop: "{{ virt_ee_builds }}"
+  loop_control:
+    label: "{{ item.tag }}"
+  register: virt_ee_dirs
+  changed_when: false
+
+- name: Download virtctl for each image
+  ansible.builtin.get_url:
+    url: "{{ virt_ee_url_by_arch[item.item.arch] }}"
+    dest: "{{ item.path }}/virtctl.download"
+    mode: "0644"
+    validate_certs: "{{ virt_ee_validate_certs }}"
+    timeout: 120
+  loop: "{{ virt_ee_dirs.results }}"
+  loop_control:
+    label: "{{ item.item.tag }} ({{ item.item.arch }})"
+  changed_when: false
+
+# The download is a tar.gz or a zip, depending on the release. The laptop's own tar reads both on macOS
+# and Linux; the unarchive module needs GNU tar, which macOS does not have.
+- name: Unpack virtctl
+  ansible.builtin.command:  # noqa: command-instead-of-module - unarchive needs GNU tar, which macOS lacks
+    cmd: tar -xf virtctl.download
+    chdir: "{{ item.path }}"
+  loop: "{{ virt_ee_dirs.results }}"
+  loop_control:
+    label: "{{ item.item.tag }}"
+  changed_when: false
+
+- name: Find the unpacked virtctl
+  ansible.builtin.find:
+    paths: "{{ item.path }}"
+    patterns: virtctl
+    recurse: true
+    file_type: file
+  loop: "{{ virt_ee_dirs.results }}"
+  loop_control:
+    label: "{{ item.item.tag }}"
+  register: virt_ee_found
+
+- name: Check that each download held virtctl
+  ansible.builtin.assert:
+    that: item.files | length > 0
+    fail_msg: "The {{ item.item.item.arch }} download held no file called virtctl."
+    quiet: true
+  loop: "{{ virt_ee_found.results }}"
+  loop_control:
+    label: "{{ item.item.item.tag }}"
+
+- name: Put virtctl and the Containerfile in each build folder
+  ansible.builtin.copy:
+    src: "{{ item.0.files[0].path }}"
+    dest: "{{ item.0.item.path }}/virtctl"
+    mode: "0755"
+    remote_src: true
+  loop: "{{ virt_ee_found.results | zip(virt_ee_dirs.results) | list }}"
+  loop_control:
+    label: "{{ item.1.item.tag }}"
+  changed_when: false
+
+- name: Copy the Containerfile into each build folder
+  ansible.builtin.copy:
+    src: "{{ virt_ee_containerfile }}"
+    dest: "{{ item.path }}/Containerfile"
+    mode: "0644"
+  loop: "{{ virt_ee_dirs.results }}"
+  loop_control:
+    label: "{{ item.item.tag }}"
+  changed_when: false
+
+- name: Build each image
+  containers.podman.podman_image:
+    name: "{{ virt_ee_image }}"
+    tag: "{{ item.item.tag }}"
+    path: "{{ item.path }}"
+    force: true
+    build:
+      file: "{{ item.path }}/Containerfile"
+      extra_args: >-
+        --platform linux/{{ item.item.arch }} --build-arg BASE_IMAGE={{ virt_ee_base_image }}:{{ item.item.base_tag }}
+  loop: "{{ virt_ee_dirs.results }}"
+  loop_control:
+    label: "{{ virt_ee_image }}:{{ item.item.tag }} (linux/{{ item.item.arch }})"
+
+- name: Check virtctl and SSH in each image
+  ansible.builtin.command:
+    argv:
+      - podman
+      - run
+      - --rm
+      - --platform
+      - "linux/{{ item.item.arch }}"
+      - --entrypoint
+      - /bin/sh
+      - "{{ virt_ee_image }}:{{ item.item.tag }}"
+      - -c
+      - virtctl version --client | head -1; command -v ssh ssh-keygen
+  loop: "{{ virt_ee_dirs.results }}"
+  loop_control:
+    label: "{{ item.item.tag }}"
+  register: virt_ee_check
+  changed_when: false
+  failed_when: virt_ee_check.rc != 0 or virt_ee_check.stdout_lines | length < 3
+
+- name: Report what was built
+  ansible.builtin.set_fact:
+    virt_ee_report: >-
+      {{ virt_ee_report | default([]) + [virt_ee_image ~ ':' ~ item.item.item.tag ~ ' (linux/' ~ item.item.item.arch ~ '), '
+         ~ (item.stdout_lines[0] | regex_replace('.*GitVersion:"([^"]+)".*', 'virtctl \1')) ~ ', with the SSH client'] }}
+  loop: "{{ virt_ee_check.results }}"
+  loop_control:
+    label: "{{ item.item.item.tag }}"

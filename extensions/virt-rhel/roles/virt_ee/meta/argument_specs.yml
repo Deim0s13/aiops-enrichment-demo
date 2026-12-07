@@ -1,0 +1,30 @@
+---
+argument_specs:
+  main:
+    short_description: Build the extension's execution environment on the laptop
+    description:
+      - Downloads virtctl for Linux from the Virt cluster, so that client and cluster versions match, and builds the core
+        execution environment with virtctl and the SSH client added (DD39) for two architectures, the laptop's own (tag
+        latest) and the cluster's (tag amd64).
+      - Runs on the laptop, outside the execution environment, because it builds with the laptop's Podman. Reads the Virt
+        cluster's API URL and token from secrets_values (group virt) and uses virt_access_ca_file when one is loaded.
+    options:
+      virt_ee_base_image:
+        type: str
+        required: true
+        description: The core image, without a tag. Both its latest and amd64 tags must exist.
+      virt_ee_image:
+        type: str
+        required: true
+        description: The image to build, without a tag.
+      virt_ee_containerfile:
+        type: path
+        required: true
+        description: The extension's Containerfile.
+      virt_ee_validate_certs:
+        type: bool
+        required: true
+        description: Verify certificates when calling the Virt cluster and downloading virtctl.
+      virt_ee_download_name:
+        type: str
+        description: The ConsoleCLIDownload that lists virtctl's downloads.

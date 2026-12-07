@@ -1,0 +1,44 @@
+---
+# The extension's execution environment (DD39): the core image with virtctl and the SSH client, for the
+# extension's playbooks on the laptop (tag latest) and its jobs in AAP (tag amd64). Runs on the laptop,
+# outside the execution environment, because it builds with the laptop's Podman:
+#   ansible-playbook extensions/virt-rhel/00_execution_environment.yml -i inventory/hosts.yml -i extensions/virt-rhel/inventory/hosts.yml
+#
+# Build the core execution environment first (docs/laptop-setup.md, step 4). Rerun it after rebuilding
+# the core image or when the Virt cluster's version changes. Safe to rerun.
+
+- name: "Extension | Execution environment: the core image with virtctl"
+  hosts: localhost
+  gather_facts: false
+  tags: [virt_execution_environment]
+  vars:
+    # On the laptop, Vault is at 127.0.0.1; host.containers.internal only resolves inside a container.
+    demo_vault_addr: "{{ lookup('ansible.builtin.env', 'AIOPS_VAULT_ADDR', default='http://127.0.0.1:8200') }}"
+
+  tasks:
+    - name: Resolve the Virt cluster's secrets
+      ansible.builtin.include_role:
+        name: secrets
+      vars:
+        secrets_groups: [virt]
+
+    - name: Check access to the Virt cluster
+      ansible.builtin.include_role:
+        name: virt_access
+      vars:
+        virt_access_validate_certs: "{{ demo_virt_validate_certs }}"
+        virt_access_namespace: "{{ demo_virt.namespace }}"
+        virt_access_require_virtctl: false
+
+    - name: Build the extension's execution environment
+      ansible.builtin.include_role:
+        name: virt_ee
+      vars:
+        virt_ee_base_image: "{{ demo_virt_execution_environment.base_image }}"
+        virt_ee_image: "{{ demo_virt_execution_environment.image }}"
+        virt_ee_containerfile: "{{ playbook_dir }}/execution-environment/Containerfile"
+        virt_ee_validate_certs: "{{ demo_virt_validate_certs }}"
+
+    - name: Report what was built
+      ansible.builtin.debug:
+        msg: "{{ virt_ee_report }}"

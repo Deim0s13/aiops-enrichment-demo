@@ -1,0 +1,97 @@
+# The Virt cluster identities (DD39). Each may do only what its purpose needs, in the VMs' namespace only.
+{% set ns = virt_platform_namespace %}
+{% set ids = virt_platform_identities %}
+{% for purpose in ['diagnostics', 'remediation', 'demo'] %}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ ids[purpose] }}
+  namespace: {{ ns }}
+  labels:
+    app.kubernetes.io/part-of: aiops-demo-virt-rhel
+{% endfor %}
+---
+# Diagnostics: read the VMs, their disks and events, what the guest agent reports, and reach the guests
+# by SSH through the API. Nothing it can change.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ ids.diagnostics }}
+  namespace: {{ ns }}
+rules:
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachines, virtualmachineinstances, virtualmachineinstancemigrations]
+    verbs: [get, list, watch]
+  - apiGroups: [subresources.kubevirt.io]
+    resources:
+      - virtualmachineinstances/filesystemlist
+      - virtualmachineinstances/guestosinfo
+      - virtualmachineinstances/userlist
+      - virtualmachineinstances/portforward
+      - virtualmachines/portforward
+    verbs: [get]
+  - apiGroups: [cdi.kubevirt.io]
+    resources: [datavolumes]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims, events, pods]
+    verbs: [get, list]
+---
+# Remediation: reach the guests by SSH through the API, and nothing else. What it may do inside a guest
+# is set by its guest account's sudo rules.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ ids.remediation }}
+  namespace: {{ ns }}
+rules:
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachineinstances]
+    verbs: [get]
+  - apiGroups: [subresources.kubevirt.io]
+    resources: [virtualmachineinstances/portforward, virtualmachines/portforward]
+    verbs: [get]
+---
+# The demo control only: add and remove S8's data disk, and reach the guests to set S7 and S9 up.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ ids.demo }}
+  namespace: {{ ns }}
+rules:
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachines, virtualmachineinstances]
+    verbs: [get, list]
+  - apiGroups: [subresources.kubevirt.io]
+    resources:
+      - virtualmachines/addvolume
+      - virtualmachines/removevolume
+      - virtualmachineinstances/addvolume
+      - virtualmachineinstances/removevolume
+    verbs: [update]
+  - apiGroups: [subresources.kubevirt.io]
+    resources: [virtualmachineinstances/portforward, virtualmachines/portforward]
+    verbs: [get]
+  - apiGroups: [cdi.kubevirt.io]
+    resources: [datavolumes]
+    verbs: [get, list, create, delete]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get, list, delete]
+{% for purpose in ['diagnostics', 'remediation', 'demo'] %}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ ids[purpose] }}
+  namespace: {{ ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ ids[purpose] }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ ids[purpose] }}
+    namespace: {{ ns }}
+{% endfor %}

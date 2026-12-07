@@ -1,0 +1,73 @@
+---
+# The fictional statements service on the app guest (S7, DD40). It writes a line every few seconds, and
+# a flood of debug output while the debug flag exists, until /var/log reaches its ceiling.
+
+# Handlers run outside the role's variables, so the service's name is kept as a fact for them.
+- name: Record the service's name for the restart handler
+  ansible.builtin.set_fact:
+    rhel_guest_service_name: "{{ rhel_guest_statements.service }}"
+
+- name: Create the service's account
+  ansible.builtin.user:
+    name: "{{ rhel_guest_statements.user }}"
+    comment: ACME statements service
+    system: true
+    shell: /sbin/nologin
+    create_home: false
+
+- name: Create the service's folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ rhel_guest_statements.app_dir }}", owner: root, mode: "0755" }
+    - { path: "{{ rhel_guest_statements.debug_flag | dirname }}", owner: root, mode: "0755" }
+    - { path: "{{ rhel_guest_statements.log_dir }}", owner: "{{ rhel_guest_statements.user }}", mode: "0750" }
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Install the service
+  ansible.builtin.template:
+    src: statements.py.j2
+    dest: "{{ rhel_guest_statements.app_dir }}/statements.py"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart the statements service
+
+- name: Install the service's unit
+  ansible.builtin.template:
+    src: statements.service.j2
+    dest: "/etc/systemd/system/{{ rhel_guest_statements.service }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the statements service
+
+# Rotation compresses at once, so the catalogued job's forced rotation frees space straight away, and
+# never deletes the live log (DD40).
+- name: Rotate the service's log
+  ansible.builtin.copy:
+    content: |
+      {{ rhel_guest_statements.log_dir }}/statements.log {
+          daily
+          rotate 2
+          compress
+          missingok
+          notifempty
+          create 0640 {{ rhel_guest_statements.user }} {{ rhel_guest_statements.user }}
+      }
+    dest: "/etc/logrotate.d/{{ rhel_guest_statements.service }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Start the service, and at every boot
+  ansible.builtin.systemd_service:
+    name: "{{ rhel_guest_statements.service }}"
+    state: started
+    enabled: true
+    daemon_reload: true

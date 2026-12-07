@@ -1,0 +1,140 @@
+---
+# Extension step X1: the Virt platform and the RHEL guests (DD39 to DD43). Everything on the Virt
+# cluster and inside the guests; nothing on the demo cluster yet. Run from the repository root:
+#   ansible-navigator run extensions/virt-rhel/01_virt_platform.yml --eei localhost/aiops-demo-ee-virt:latest \
+#     -i inventory/hosts.yml -i extensions/virt-rhel/inventory/hosts.yml
+#
+# Run 00_preflight.yml first. A first run creates the VMs and takes about 15 minutes; a rerun finds
+# everything in place and only checks. The checks act as each identity and leave nothing behind.
+
+- name: "Extension X1 | Virt platform: namespace, identities, monitoring, alert rule and VMs"
+  hosts: localhost
+  gather_facts: false
+  tags: [virt_platform]
+
+  # The Virt cluster's credentials, as the core passes its own cluster's (see playbooks/01_platform.yml).
+  module_defaults:
+    kubernetes.core.k8s: &virt_auth
+      host: "{{ secrets_values.virt_api_url }}"
+      api_key: "{{ secrets_values.virt_api_token }}"
+      validate_certs: "{{ demo_virt_validate_certs }}"
+      ca_cert: "{{ virt_access_ca_file | default(omit) }}"
+    kubernetes.core.k8s_info: *virt_auth
+
+  tasks:
+    - name: Resolve the extension's secrets
+      ansible.builtin.include_role:
+        name: secrets
+      vars:
+        secrets_groups: [virt, lightspeed]
+
+    - name: Check access to the Virt cluster, and prepare virtctl
+      ansible.builtin.include_role:
+        name: virt_access
+      vars:
+        virt_access_validate_certs: "{{ demo_virt_validate_certs }}"
+        virt_access_namespace: "{{ demo_virt.namespace }}"
+        virt_access_virtctl: "{{ demo_virt_execution_environment.virtctl_path }}"
+
+    - name: Create the namespace, identities, monitoring and alert rule
+      ansible.builtin.include_role:
+        name: virt_platform
+      vars:
+        virt_platform_namespace: "{{ demo_virt.namespace }}"
+        virt_platform_identities: "{{ demo_virt_identities }}"
+        virt_platform_alert: "{{ demo_virt_alert }}"
+
+    - name: Create the VMs and add them to this run
+      ansible.builtin.include_role:
+        name: virt_guests
+      vars:
+        virt_guests_namespace: "{{ demo_virt.namespace }}"
+        virt_guests_vms: "{{ demo_virt.vms }}"
+        virt_guests_boot_source: "{{ demo_virt.boot_source }}"
+        virt_guests_instancetype: "{{ demo_virt.instancetype }}"
+        virt_guests_preference: "{{ demo_virt.preference }}"
+        virt_guests_root_gib: "{{ demo_virt.root_gib }}"
+        virt_guests_guest_user: "{{ demo_virt.guest_user }}"
+        virt_guests_guest_python: "{{ demo_virt.guest_python }}"
+        virt_guests_accounts: "{{ demo_virt_guest_accounts | map(attribute='name') | list }}"
+        virt_guests_proxy_command: "{{ virt_access_proxy_command }}"
+
+- name: "Extension X1 | RHEL guests: accounts, /var/log, statements service, Lightspeed and malware detection"
+  hosts: virt_guests
+  gather_facts: false
+  tags: [virt_platform]
+
+  tasks:
+    - name: Wait until the guest answers over SSH through the Virt cluster's API
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+
+    - name: Configure the guest
+      ansible.builtin.include_role:
+        name: rhel_guest
+      vars: &guest_vars
+        rhel_guest_role: "{{ acme_role }}"
+        rhel_guest_varlog: "{{ acme_varlog }}"
+        rhel_guest_accounts: "{{ demo_virt_guest_accounts }}"
+        rhel_guest_public_keys: "{{ hostvars['localhost'].virt_guests_public_keys }}"
+        rhel_guest_statements: "{{ demo_virt_statements }}"
+        rhel_guest_malware: "{{ demo_virt_malware }}"
+
+    - name: Apply any change the guest is waiting for
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check the guest
+      ansible.builtin.include_role:
+        name: rhel_guest
+        tasks_from: checks
+      vars: *guest_vars
+
+- name: "Extension X1 | Checks, acting as each identity"
+  hosts: localhost
+  gather_facts: false
+  tags: [virt_platform]
+
+  module_defaults:
+    kubernetes.core.k8s_info:
+      host: "{{ secrets_values.virt_api_url }}"
+      api_key: "{{ secrets_values.virt_api_token }}"
+      validate_certs: "{{ demo_virt_validate_certs }}"
+      ca_cert: "{{ virt_access_ca_file | default(omit) }}"
+
+  tasks:
+    - name: Prove the platform and the guests
+      ansible.builtin.include_role:
+        name: virt_checks
+      vars:
+        virt_checks_namespace: "{{ demo_virt.namespace }}"
+        virt_checks_identities: "{{ demo_virt_identities }}"
+        virt_checks_app_vm: "{{ demo_virt.vms | selectattr('role', 'equalto', 'app') | map(attribute='name') | first }}"
+        virt_checks_vms: "{{ demo_virt.vms | map(attribute='name') | list }}"
+        virt_checks_key_files: "{{ virt_guests_key_files }}"
+        virt_checks_proxy_command: "{{ virt_access_proxy_command }}"
+        virt_checks_known_hosts: "{{ virt_guests_known_hosts }}"
+        virt_checks_alert: "{{ demo_virt_alert.name }}"
+        virt_checks_service: "{{ demo_virt_statements.service }}"
+        virt_checks_validate_certs: "{{ demo_virt_validate_certs }}"
+
+    - name: Gather every check
+      ansible.builtin.set_fact:
+        virt_x1_checks: >-
+          {{ (groups['virt_guests'] | default([]) | map('extract', hostvars, 'rhel_guest_checks') | select('defined') | flatten | list)
+             + virt_checks_results }}
+
+    - name: Report what X1 found and changed
+      ansible.builtin.debug:
+        msg: >-
+          {{ virt_platform_report + virt_guests_report
+             + (virt_x1_checks | map(attribute='passed') | map('bool')
+                | zip(virt_x1_checks | map(attribute='name'), virt_x1_checks | map(attribute='detail'))
+                | map('join', '|') | map('regex_replace', '^True\|(.*)\|(.*)$', 'Check passed: \1 (\2)')
+                | map('regex_replace', '^False\|(.*)\|(.*)$', 'CHECK FAILED: \1 (\2)') | list) }}
+
+    - name: Stop if a check failed
+      ansible.builtin.assert:
+        that: virt_x1_checks | map(attribute='passed') | map('bool') | reject | list | length == 0
+        fail_msg: >-
+          {{ virt_x1_checks | rejectattr('passed') | map(attribute='name') | map('regex_replace', '^', 'CHECK FAILED: ') | join('; ') }}
+        quiet: true

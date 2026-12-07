@@ -1,0 +1,215 @@
+---
+# The extension's X1 checks. Each acts as the identity concerned and reads the outcome back from the
+# cluster or the guest. Tokens minted here last ten minutes and are never shown.
+
+- name: Set the API address
+  ansible.builtin.set_fact:
+    virt_checks_api: "{{ secrets_values.virt_api_url | regex_replace('/$', '') }}"
+  no_log: true
+
+- name: Mint a ten-minute token for each Virt cluster identity
+  ansible.builtin.uri:
+    url: "{{ virt_checks_api }}/api/v1/namespaces/{{ virt_checks_namespace }}/serviceaccounts/{{ item }}/token"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ secrets_values.virt_api_token }}"
+    body_format: json
+    body:
+      apiVersion: authentication.k8s.io/v1
+      kind: TokenRequest
+      spec:
+        expirationSeconds: 600
+    validate_certs: "{{ virt_checks_validate_certs }}"
+    ca_path: "{{ virt_access_ca_file | default(omit) }}"
+    status_code: [201]
+    timeout: 15
+  loop:
+    - "{{ virt_checks_identities.diagnostics }}"
+    - "{{ virt_checks_identities.remediation }}"
+  register: virt_checks_minted
+  no_log: true
+
+- name: Keep the identities' tokens
+  ansible.builtin.set_fact:
+    virt_checks_tokens:
+      diagnostics: "{{ virt_checks_minted.results[0].json.status.token }}"
+      remediation: "{{ virt_checks_minted.results[1].json.status.token }}"
+  no_log: true
+
+- name: Call the Virt cluster's API as each identity
+  ansible.builtin.uri:
+    url: "{{ virt_checks_api }}{{ item.path }}"
+    headers:
+      Authorization: "Bearer {{ virt_checks_tokens[item.as] }}"
+    validate_certs: "{{ virt_checks_validate_certs }}"
+    ca_path: "{{ virt_access_ca_file | default(omit) }}"
+    status_code: [200, 401, 403, 404]
+    timeout: 15
+  loop:
+    - as: diagnostics
+      path: /apis/subresources.kubevirt.io/v1/namespaces/{{ virt_checks_namespace }}/virtualmachineinstances/{{ virt_checks_app_vm }}/filesystemlist
+    - as: diagnostics
+      path: /api/v1/namespaces/{{ virt_checks_namespace }}/secrets
+    - as: remediation
+      path: /apis/subresources.kubevirt.io/v1/namespaces/{{ virt_checks_namespace }}/virtualmachineinstances/{{ virt_checks_app_vm }}/filesystemlist
+  loop_control:
+    label: "{{ item.as }} {{ item.path | basename }}"
+  register: virt_checks_calls
+  no_log: true
+
+- name: Reduce what the identities were allowed to read
+  ansible.builtin.set_fact:
+    virt_checks_api_results:
+      diag_filesystems_status: "{{ virt_checks_calls.results[0].status }}"
+      # .get, not ['items']: on a dict without the key, Jinja would return the dict's items method.
+      diag_filesystems: "{{ (virt_checks_calls.results[0]['json'] | default({})).get('items', []) }}"
+      diag_secrets_status: "{{ virt_checks_calls.results[1].status }}"
+      remediation_filesystems_status: "{{ virt_checks_calls.results[2].status }}"
+  no_log: true
+
+# The remediation identity's one permission, asked as itself.
+- name: Ask, as the remediation identity, whether it may reach the guests and read secrets
+  ansible.builtin.uri:
+    url: "{{ virt_checks_api }}/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ virt_checks_tokens.remediation }}"
+    body_format: json
+    body:
+      apiVersion: authorization.k8s.io/v1
+      kind: SelfSubjectAccessReview
+      spec:
+        resourceAttributes: "{{ item }}"
+    validate_certs: "{{ virt_checks_validate_certs }}"
+    ca_path: "{{ virt_access_ca_file | default(omit) }}"
+    status_code: [201]
+    timeout: 15
+  loop:
+    - { verb: get, group: subresources.kubevirt.io, resource: virtualmachineinstances, subresource: portforward, namespace: "{{ virt_checks_namespace }}" }
+    - { verb: list, resource: secrets, namespace: "{{ virt_checks_namespace }}" }
+  loop_control:
+    label: "{{ item.verb }} {{ item.resource }}{{ ('/' ~ item.subresource) if item.subresource is defined else '' }}"
+  register: virt_checks_remediation_reviews
+  no_log: true
+
+- name: Reduce the remediation identity's answers
+  ansible.builtin.set_fact:
+    virt_checks_remediation_may:
+      portforward: "{{ virt_checks_remediation_reviews.results[0].json.status.allowed | default(false) }}"
+      secrets: "{{ virt_checks_remediation_reviews.results[1].json.status.allowed | default(false) }}"
+
+# Each guest account logs in with its own key, through the API, and tries what it must and must not do.
+- name: Act as each guest account on the app guest
+  ansible.builtin.command:
+    argv:
+      - ssh
+      - -o
+      - "ProxyCommand={{ virt_checks_proxy_command }} vm/{{ virt_checks_app_vm }} 22"
+      - -o
+      - StrictHostKeyChecking=accept-new
+      - -o
+      - "UserKnownHostsFile={{ virt_checks_known_hosts }}"
+      - -o
+      - BatchMode=yes
+      - -o
+      - ConnectTimeout=60
+      - -i
+      - "{{ virt_checks_key_files[item.account] }}"
+      - "{{ item.account }}@{{ virt_checks_app_vm }}"
+      - "{{ item.command }}"
+  loop:
+    - { id: diag_du, account: aiops-diag, command: sudo -n /usr/bin/du -x -a -d 2 /var/log, expect: allowed }
+    - { id: diag_stop, account: aiops-diag, command: "sudo -n /usr/bin/systemctl stop {{ virt_checks_service }}", expect: refused }
+    - { id: diag_write, account: aiops-diag, command: touch /var/log/acme-check-diag, expect: refused }
+    - { id: remediation_shadow, account: aiops-remediation, command: sudo -n /usr/bin/cat /etc/shadow, expect: refused }
+    - { id: remediation_shell, account: aiops-remediation, command: sudo -n /bin/bash -c id, expect: refused }
+    - { id: scan_other, account: aiops-scan, command: sudo -n /usr/bin/insights-client --version, expect: refused }
+    - { id: demo_other, account: aiops-demo, command: "sudo -n /usr/bin/systemctl stop {{ virt_checks_service }}", expect: refused }
+  loop_control:
+    label: "{{ item.account }}: {{ item.command }}"
+  register: virt_checks_ssh
+  changed_when: false
+  failed_when: false
+
+- name: Reduce what each account was allowed to do
+  ansible.builtin.set_fact:
+    virt_checks_accounts: >-
+      {{ virt_checks_accounts | default([]) + [{
+           'id': item.item.id, 'account': item.item.account, 'command': item.item.command, 'expect': item.item.expect,
+           'connected': item.rc != 255,
+           'outcome': 'allowed' if item.rc == 0 else 'refused'}] }}
+  loop: "{{ virt_checks_ssh.results }}"
+  loop_control:
+    label: "{{ item.item.id }}"
+
+- name: Find S7's alert rule's address
+  kubernetes.core.k8s_info:
+    api_version: route.openshift.io/v1
+    kind: Route
+    namespace: openshift-monitoring
+    name: thanos-querier
+  register: virt_checks_querier
+  until: virt_checks_querier is not failed
+  retries: 3
+  delay: 5
+
+- name: Read S7's alert rule's health from the rule evaluator
+  ansible.builtin.uri:
+    url: "https://{{ virt_checks_querier.resources[0].spec.host }}/api/v1/rules?type=alert"
+    headers:
+      Authorization: "Bearer {{ secrets_values.virt_api_token }}"
+    validate_certs: "{{ virt_checks_validate_certs }}"
+    timeout: 20
+  register: virt_checks_rules
+  until: virt_checks_rules is not failed
+  retries: 3
+  delay: 5
+  no_log: true
+
+- name: Reduce the rule evaluator's answer
+  ansible.builtin.set_fact:
+    virt_checks_rule: >-
+      {{ virt_checks_rules.json.data.groups | map(attribute='rules') | flatten
+         | selectattr('name', 'equalto', virt_checks_alert) | first | default({}) }}
+  no_log: true
+
+- name: Record the results
+  ansible.builtin.set_fact:
+    virt_checks_results:
+      - name: "the diagnostic identity reads the app guest's filesystems through the API, with no SSH"
+        passed: "{{ virt_checks_api_results.diag_filesystems_status == 200 and virt_checks_api_results.diag_filesystems | length > 0 }}"
+        detail: >-
+          HTTP {{ virt_checks_api_results.diag_filesystems_status }};
+          {{ virt_checks_api_results.diag_filesystems | map(attribute='mountPoint') | join(', ') or 'no filesystems' }}
+      - name: "/var/log is its own filesystem on the app guest, on a disk of its own (DD40)"
+        passed: >-
+          {{ (virt_checks_api_results.diag_filesystems | selectattr('mountPoint', 'equalto', '/var/log') | list | length == 1)
+             and (virt_checks_api_results.diag_filesystems | selectattr('mountPoint', 'equalto', '/var/log') | map(attribute='diskName') | first | default('a'))
+                 != (virt_checks_api_results.diag_filesystems | selectattr('mountPoint', 'equalto', '/') | map(attribute='diskName') | first | default('a')) }}
+        detail: >-
+          {{ virt_checks_api_results.diag_filesystems | selectattr('mountPoint', 'in', ['/', '/var/log'])
+             | map(attribute='mountPoint') | zip(virt_checks_api_results.diag_filesystems | selectattr('mountPoint', 'in', ['/', '/var/log'])
+             | map(attribute='diskName')) | map('join', ' on ') | join(', ') }}
+      - name: "the diagnostic identity cannot read the namespace's secrets"
+        passed: "{{ virt_checks_api_results.diag_secrets_status == 403 }}"
+        detail: "HTTP {{ virt_checks_api_results.diag_secrets_status }}"
+      - name: "the remediation identity may reach the guests through the API, and nothing more"
+        passed: >-
+          {{ virt_checks_remediation_may.portforward | bool and not virt_checks_remediation_may.secrets | bool
+             and virt_checks_api_results.remediation_filesystems_status == 403 }}
+        detail: >-
+          port-forward {{ 'allowed' if virt_checks_remediation_may.portforward | bool else 'refused' }}; secrets
+          {{ 'allowed' if virt_checks_remediation_may.secrets | bool else 'refused' }}; guest filesystems HTTP
+          {{ virt_checks_api_results.remediation_filesystems_status }}
+      - name: "each guest account logs in with its own key, and may run only its own commands as root"
+        passed: >-
+          {{ virt_checks_accounts | rejectattr('connected') | list | length == 0
+             and virt_checks_accounts | rejectattr('outcome', 'equalto', 'x') | map(attribute='outcome') | list
+                 == virt_checks_accounts | map(attribute='expect') | list }}
+        detail: >-
+          {{ virt_checks_accounts | map(attribute='account') | zip(virt_checks_accounts | map(attribute='command'),
+             virt_checks_accounts | map(attribute='outcome')) | map('join', ': ') | map('regex_replace', ': ([^:]+)$', ' (\1)')
+             | join('; ') }}
+      - name: "S7's alert rule is loaded, and healthy"
+        passed: "{{ virt_checks_rule.health | default('') == 'ok' }}"
+        detail: "{{ virt_checks_alert }}: health {{ virt_checks_rule.health | default('not found') }}, state {{ virt_checks_rule.state | default('none') }}"

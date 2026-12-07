@@ -1,0 +1,69 @@
+---
+# The guest's own checks, read back from the guest. The test file is labelled acme-check and removed.
+# Sets rhel_guest_checks, which the extension's checks collect.
+
+- name: Read the guest's state
+  ansible.builtin.command:
+    argv: "{{ item.argv }}"
+  loop:
+    - { id: registered, argv: [subscription-manager, identity] }
+    - { id: service, argv: [systemctl, is-active, "{{ rhel_guest_statements.service }}"] }
+    - { id: varlog, argv: [findmnt, --noheadings, --output, SOURCE, --mountpoint, /var/log] }
+  loop_control:
+    label: "{{ item.id }}"
+  register: rhel_guest_state
+  changed_when: false
+  failed_when: false
+
+- name: Look for Lightspeed's local registration markers again
+  ansible.builtin.stat:
+    path: "/etc/insights-client/{{ item }}"
+  loop: [.registered, .unregistered]
+  register: rhel_guest_markers_now
+
+- name: Check ACME's signature against a file with its marker and one without
+  when: rhel_guest_role == 'app'
+  block:
+    - name: Write a test file with the marker
+      ansible.builtin.copy:
+        content: "{{ rhel_guest_malware.marker }}\n"
+        dest: /tmp/acme-check-marker
+        mode: "0600"
+      changed_when: false
+
+    - name: Scan the test file and a file without the marker with YARA
+      ansible.builtin.command:
+        argv: [yara, -w, "{{ rhel_guest_malware.signatures_dir }}/acme-demo.yar", "{{ item }}"]
+      loop: [/tmp/acme-check-marker, /etc/hostname]
+      register: rhel_guest_yara
+      changed_when: false
+
+  always:
+    - name: Remove the test file
+      ansible.builtin.file:
+        path: /tmp/acme-check-marker
+        state: absent
+      changed_when: false
+
+- name: Record the guest's checks
+  ansible.builtin.set_fact:
+    rhel_guest_checks: >-
+      {{ [
+        {'name': inventory_hostname ~ ' is registered with Subscription Management and Lightspeed',
+         'passed': rhel_guest_state.results[0].rc == 0 and rhel_guest_markers_now.results[0].stat.exists
+                   and not rhel_guest_markers_now.results[1].stat.exists,
+         'detail': ('registered' if rhel_guest_state.results[0].rc == 0 else 'not registered') ~ '; Lightspeed '
+                   ~ ('registered locally' if rhel_guest_markers_now.results[0].stat.exists
+                      and not rhel_guest_markers_now.results[1].stat.exists else 'not registered locally')}
+      ] + ([
+        {'name': inventory_hostname ~ ' runs the statements service, writing to its own /var/log',
+         'passed': rhel_guest_state.results[1].stdout | trim == 'active' and rhel_guest_state.results[2].rc == 0,
+         'detail': 'service ' ~ (rhel_guest_state.results[1].stdout | trim) ~ '; /var/log from '
+                   ~ (rhel_guest_state.results[2].stdout | trim or 'the root filesystem')},
+        {'name': 'ACME\'s signature matches its marker and nothing else, on ' ~ inventory_hostname,
+         'passed': (rhel_guest_yara.results[0].stdout is search(rhel_guest_malware.rule_name))
+                   and (rhel_guest_yara.results[1].stdout | trim | length == 0),
+         'detail': 'marker file ' ~ ('matched' if rhel_guest_yara.results[0].stdout is search(rhel_guest_malware.rule_name)
+                   else 'not matched') ~ '; /etc/hostname ' ~ ('matched' if rhel_guest_yara.results[1].stdout | trim
+                   else 'not matched')}
+      ] if rhel_guest_role == 'app' else []) }}

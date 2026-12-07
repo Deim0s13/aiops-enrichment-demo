@@ -1,0 +1,58 @@
+---
+argument_specs:
+  main:
+    short_description: The extension's VMs, their SSH keys, and adding them to the run's inventory
+    description:
+      - Generates an SSH key for the build's own account and each guest account once, and keeps them in the Secret
+        aiops-guest-keys in the VMs' namespace, as the core keeps what it generates in its cluster (SECURITY.md).
+      - Creates each VM from the cluster's RHEL 9 boot source, waits for it to run with its guest agent connected, and adds
+        it to the run's inventory, reached by SSH through the Virt cluster's API (DD39).
+      - Uses the Virt cluster's credentials from module_defaults. Writes the private keys to scratch files in the execution
+        environment, which is discarded after the run. Sets virt_guests_key_files, virt_guests_public_keys and
+        virt_guests_report.
+    options:
+      virt_guests_namespace:
+        type: str
+        required: true
+        description: The VMs' namespace.
+      virt_guests_vms:
+        type: list
+        elements: dict
+        required: true
+        description: The VMs, each with name and role, and varlog_gib for a separate /var/log disk.
+      virt_guests_boot_source:
+        type: dict
+        required: true
+        description: The DataSource to clone, with name and namespace.
+      virt_guests_instancetype:
+        type: str
+        required: true
+        description: The cluster instance type.
+      virt_guests_preference:
+        type: str
+        required: true
+        description: The cluster preference.
+      virt_guests_root_gib:
+        type: int
+        required: true
+        description: Size of each root disk, in GiB.
+      virt_guests_guest_user:
+        type: str
+        required: true
+        description: The image's own account, used only by the build.
+      virt_guests_guest_python:
+        type: str
+        required: true
+        description: The guests' Python interpreter.
+      virt_guests_accounts:
+        type: list
+        elements: str
+        required: true
+        description: The guest accounts that each need a key.
+      virt_guests_proxy_command:
+        type: str
+        required: true
+        description: The SSH proxy command through the Virt cluster's API, from virt_access, without vm/NAME 22.
+      virt_guests_ready_retries:
+        type: int
+        description: How many times to check that a VM runs with its guest agent connected, 10 seconds apart.

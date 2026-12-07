@@ -1,0 +1,21 @@
+---
+argument_specs:
+  main:
+    short_description: The Virt cluster's side of the extension, apart from the VMs
+    description:
+      - Creates the VMs' namespace and the Virt cluster identities (DD39), turns on user workload monitoring by adding the
+        setting to the cluster's own monitoring configuration (never replacing it), and adds S7's alert rule (DD40).
+      - Uses the Virt cluster's credentials from module_defaults. Sets virt_platform_report.
+    options:
+      virt_platform_namespace:
+        type: str
+        required: true
+        description: The VMs' namespace.
+      virt_platform_identities:
+        type: dict
+        required: true
+        description: Service account names, by purpose (diagnostics, remediation, demo).
+      virt_platform_alert:
+        type: dict
+        required: true
+        description: S7's alert, with name, ratio, for, incident_family, team and severity.

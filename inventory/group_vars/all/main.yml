@@ -211,7 +211,11 @@ demo_cluster_validate_certs: true
 
 # Logical secret names mapped to Vault paths and keys. Preflight checks that every entry is set,
 # except those marked optional. api_ca_cert is not a secret, but it changes with each environment.
-demo_required_secrets:
+# An optional extension adds its own groups through demo_extension_secrets, empty here (DD38): with
+# the extension's inventory, 00_secrets.yml then creates an AppRole for each of its groups too.
+demo_required_secrets: "{{ demo_required_secrets_core | combine(demo_extension_secrets) }}"
+demo_extension_secrets: {}
+demo_required_secrets_core:
   pull_secret: { path: entitlements, key: pull_secret }
   aap_manifest_b64: { path: entitlements, key: aap_manifest_b64 }
   automation_hub_token: { path: entitlements, key: automation_hub_token }

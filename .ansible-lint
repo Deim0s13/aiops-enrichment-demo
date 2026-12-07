@@ -35,9 +35,15 @@ exclude_paths:
   - execution-environment/
   - knowledge/
   - services/
+  # The extension's connectivity tests: Kubernetes manifests and a scratch inventory, not Ansible content.
+  - extensions/virt-rhel/tests/
+  - extensions/virt-rhel/execution-environment/
 
 kinds:
   - playbook: "playbooks/*.yml"
   - playbook: "automation/**/*.yml"
   - rulebook: "rulebooks/*.yml"
   - yaml: "inventory/**/*.yml"
+  # The optional RHEL on OpenShift Virtualization extension (DD38): its playbooks sit in its own folder.
+  - playbook: "extensions/*/[0-9][0-9]_*.yml"
+  - yaml: "extensions/*/inventory/**/*.yml"

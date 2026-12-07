@@ -1,0 +1,84 @@
+# One RHEL 9 guest (DD40 to DD43). Only the build's own account is set up at first boot, with the
+# build's key; Ansible configures everything else through the Virt cluster's API.
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: {{ vm.name }}
+  namespace: {{ virt_guests_namespace }}
+  labels:
+    app.kubernetes.io/part-of: aiops-demo-virt-rhel
+    acme.example/role: {{ vm.role }}
+spec:
+  runStrategy: Always
+  instancetype:
+    kind: VirtualMachineClusterInstancetype
+    name: {{ virt_guests_instancetype }}
+  preference:
+    kind: VirtualMachineClusterPreference
+    name: {{ virt_guests_preference }}
+  dataVolumeTemplates:
+    - metadata:
+        name: {{ vm.name }}-root
+      spec:
+        sourceRef:
+          kind: DataSource
+          name: {{ virt_guests_boot_source.name }}
+          namespace: {{ virt_guests_boot_source.namespace }}
+        storage:
+          resources:
+            requests:
+              storage: {{ virt_guests_root_gib }}Gi
+{% if vm.varlog_gib is defined %}
+    # /var/log on its own disk, as a bank's standard build usually has it. The default storage class
+    # keeps the VM live migratable.
+    - metadata:
+        name: {{ vm.name }}-varlog
+      spec:
+        source:
+          blank: {}
+        storage:
+          resources:
+            requests:
+              storage: {{ vm.varlog_gib }}Gi
+{% endif %}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: aiops-demo-virt-rhel
+        acme.example/role: {{ vm.role }}
+    spec:
+      domain:
+        devices:
+          disks:
+            - name: rootdisk
+              bootOrder: 1
+              disk: {}
+            - name: cloudinitdisk
+              disk: {}
+{% if vm.varlog_gib is defined %}
+            # The serial names the disk inside the guest: /dev/disk/by-id/virtio-varlog.
+            - name: varlog
+              serial: varlog
+              disk: {}
+{% endif %}
+      accessCredentials:
+        - sshPublicKey:
+            source:
+              secret:
+                secretName: aiops-guest-bootstrap
+            propagationMethod:
+              noCloud: {}
+      volumes:
+        - name: rootdisk
+          dataVolume:
+            name: {{ vm.name }}-root
+        - name: cloudinitdisk
+          cloudInitNoCloud:
+            userData: |
+              #cloud-config
+              user: {{ virt_guests_guest_user }}
+{% if vm.varlog_gib is defined %}
+        - name: varlog
+          dataVolume:
+            name: {{ vm.name }}-varlog
+{% endif %}

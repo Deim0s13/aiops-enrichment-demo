@@ -1,0 +1,122 @@
+---
+# Access to the Virt cluster (DD39), mirroring the core's checks of its own cluster. The scratch files
+# live only in the execution environment container, which is discarded after the run, so they do not
+# count as changes.
+
+- name: Check that the Virt cluster's secrets were read
+  ansible.builtin.assert:
+    that:
+      - secrets_values.virt_api_url | default('') | length > 0
+      - secrets_values.virt_api_token | default('') | length > 0
+    fail_msg: >-
+      The Virt cluster's API URL or token is missing from {{ demo_vault_mount }}/virt. Load them as
+      extensions/virt-rhel/README.md says, and run with the extension's inventory.
+    quiet: true
+
+- name: Write the Virt cluster's CA bundle to a scratch file
+  when: secrets_values.virt_api_ca_cert | default('') | length > 0
+  block:
+    - name: Create a scratch file for the CA bundle
+      ansible.builtin.tempfile:
+        suffix: .crt
+      register: virt_access_ca_tempfile
+      changed_when: false
+
+    - name: Write the CA bundle
+      ansible.builtin.copy:
+        content: "{{ secrets_values.virt_api_ca_cert }}"
+        dest: "{{ virt_access_ca_tempfile.path }}"
+        mode: "0644"
+      changed_when: false
+
+    - name: Record where the CA bundle is
+      ansible.builtin.set_fact:
+        virt_access_ca_file: "{{ virt_access_ca_tempfile.path }}"
+
+- name: Check that the Virt cluster's API is reachable (unauthenticated, so errors can be shown)
+  ansible.builtin.uri:
+    url: "{{ secrets_values.virt_api_url | regex_replace('/$', '') }}/version"
+    validate_certs: "{{ virt_access_validate_certs }}"
+    ca_path: "{{ virt_access_ca_file | default(omit) }}"
+    status_code: [200, 401, 403]
+    timeout: 15
+  register: virt_access_ping
+  until: virt_access_ping.status | default(-1) in [200, 401, 403]
+  retries: 3
+  delay: 5
+  failed_when: false
+
+- name: Report an unreachable Virt cluster API
+  ansible.builtin.assert:
+    that: virt_access_ping.status | default(-1) in [200, 401, 403]
+    fail_msg: >-
+      Cannot reach the Virt cluster's API at {{ secrets_values.virt_api_url }}
+      ({{ virt_access_ping.msg | default('no response') | truncate(250) }}). Check that the environment is running and
+      that {{ demo_vault_mount }}/virt holds its current API URL.
+      {{ 'Its certificate is not trusted: load the cluster CA into api_ca_cert, as extensions/virt-rhel/README.md says.'
+         if 'CERTIFICATE_VERIFY_FAILED' in (virt_access_ping.msg | default('')) else '' }}
+    quiet: true
+
+- name: Check that the Virt cluster accepts the token
+  ansible.builtin.uri:
+    url: "{{ secrets_values.virt_api_url | regex_replace('/$', '') }}/apis/user.openshift.io/v1/users/~"
+    headers:
+      Authorization: "Bearer {{ secrets_values.virt_api_token }}"
+    validate_certs: "{{ virt_access_validate_certs }}"
+    ca_path: "{{ virt_access_ca_file | default(omit) }}"
+    status_code: [200, 401, 403]
+    timeout: 15
+  register: virt_access_whoami
+  until: virt_access_whoami.status | default(-1) in [200, 401, 403]
+  retries: 3
+  delay: 5
+  failed_when: false
+  no_log: true
+
+- name: Report a token the Virt cluster does not accept
+  ansible.builtin.assert:
+    that: virt_access_whoami.status | default(-1) == 200
+    fail_msg: >-
+      The Virt cluster's API is reachable but {{ 'did not accept the token (HTTP 401): it has probably expired'
+      if virt_access_whoami.status | default(-1) == 401 else 'returned HTTP ' ~ virt_access_whoami.status | default('no response')
+      ~ ' for the token' }}. Log in to the Virt cluster again and update api_token in {{ demo_vault_mount }}/virt, as
+      extensions/virt-rhel/README.md says.
+    quiet: true
+
+- name: Prepare virtctl
+  when: virt_access_require_virtctl | bool
+  block:
+    - name: Look for virtctl
+      ansible.builtin.stat:
+        path: "{{ virt_access_virtctl }}"
+      register: virt_access_virtctl_stat
+
+    - name: Check that this is the extension's execution environment
+      ansible.builtin.assert:
+        that: virt_access_virtctl_stat.stat.executable | default(false)
+        fail_msg: >-
+          virtctl is not at {{ virt_access_virtctl }}. Run the extension's playbooks in its own execution environment,
+          built by extensions/virt-rhel/00_execution_environment.yml: add --eei localhost/aiops-demo-ee-virt:latest.
+        quiet: true
+
+    - name: Create a scratch file for virtctl's kubeconfig
+      ansible.builtin.tempfile:
+        suffix: .kubeconfig
+      register: virt_access_kubeconfig_tempfile
+      changed_when: false
+
+    - name: Write virtctl's kubeconfig
+      ansible.builtin.template:
+        src: kubeconfig.j2
+        dest: "{{ virt_access_kubeconfig_tempfile.path }}"
+        mode: "0600"
+      changed_when: false
+      no_log: true
+
+    - name: Record the kubeconfig and the SSH proxy command
+      ansible.builtin.set_fact:
+        virt_access_kubeconfig: "{{ virt_access_kubeconfig_tempfile.path }}"
+        # SSH runs through the API (DD39): append vm/NAME 22.
+        virt_access_proxy_command: >-
+          {{ virt_access_virtctl }} --kubeconfig={{ virt_access_kubeconfig_tempfile.path }}
+          port-forward --stdio=true -n {{ virt_access_namespace }}

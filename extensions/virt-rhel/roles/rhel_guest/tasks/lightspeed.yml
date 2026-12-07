@@ -1,0 +1,46 @@
+---
+# Registration with Red Hat Lightspeed, in the operator's own organisation (DD42). rhc registers the
+# guest with Subscription Management and Lightspeed in one step. Never run insights-client --status
+# straight after registering: before Lightspeed's inventory knows the host, it marks the host
+# unregistered locally (test 4).
+
+- name: Check whether the guest is registered with Subscription Management
+  ansible.builtin.command:
+    argv: [subscription-manager, identity]
+  register: rhel_guest_rhsm
+  changed_when: false
+  failed_when: false
+
+- name: Register the guest with rhc
+  ansible.builtin.command:
+    argv:
+      - rhc
+      - connect
+      - --organization
+      - "{{ hostvars['localhost'].secrets_values.lightspeed_org_id }}"
+      - --activation-key
+      - "{{ hostvars['localhost'].secrets_values.lightspeed_activation_key }}"
+  when: rhel_guest_rhsm.rc != 0
+  changed_when: true
+  no_log: true
+
+- name: Report a registration that failed
+  ansible.builtin.command:
+    argv: [subscription-manager, identity]
+  register: rhel_guest_rhsm_after
+  changed_when: false
+  failed_when: rhel_guest_rhsm_after.rc != 0
+
+- name: Look for Lightspeed's local registration markers
+  ansible.builtin.stat:
+    path: "/etc/insights-client/{{ item }}"
+  loop: [.registered, .unregistered]
+  register: rhel_guest_insights_markers
+
+- name: Register the Lightspeed client if it is not
+  ansible.builtin.command:
+    argv: [insights-client, --register]
+  when: >-
+    not rhel_guest_insights_markers.results[0].stat.exists
+    or rhel_guest_insights_markers.results[1].stat.exists
+  changed_when: true

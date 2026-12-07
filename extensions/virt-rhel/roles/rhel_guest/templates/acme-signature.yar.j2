@@ -1,0 +1,12 @@
+// ACME's own threat signature for the demonstration (S9, DD42). It matches one marker string, with no
+// malicious content and nothing resembling real malware. Managed by the aiops-enrichment-demo build.
+rule {{ rhel_guest_malware.rule_name }}
+{
+  meta:
+    description = "Harmless marker for the ACME demonstration"
+    owner = "ACME Security Operations"
+  strings:
+    $marker = "{{ rhel_guest_malware.marker }}"
+  condition:
+    $marker
+}
