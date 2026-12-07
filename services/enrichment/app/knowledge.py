@@ -102,8 +102,14 @@ def split_passages(meta: dict, body: str) -> list[Passage]:
     return passages
 
 
+# Part of every document's hash, so that a change to how documents are parsed or stored re-ingests
+# them all. Raise it whenever ingestion stores something new. v2: the jobs label (DD37). Without it, an
+# older image that ingested a document first would leave it marked unchanged, its new label missing.
+INGEST_VERSION = "ingest-v2"
+
+
 def content_hash(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
+    return hashlib.sha256(f"{INGEST_VERSION}\n{text}".encode()).hexdigest()
 
 
 def major_version(version: str) -> str:
