@@ -8,6 +8,7 @@ owner: Payments Platform Operations
 access: internal
 status: approved
 approved_on: 2026-09-15
+jobs: [payments-heapdump-restart]
 ---
 
 # Resolution: INC0009120, payments-notify OOMKilled more often after the heap was raised to the container limit

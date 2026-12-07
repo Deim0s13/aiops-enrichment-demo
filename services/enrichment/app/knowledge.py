@@ -2,7 +2,9 @@
 
 Shared by the ingestion job (app.ingest), the build's check (app.knowledge_check) and, from M4, the
 enrichment service. Documents are Markdown with a YAML metadata header. Each section becomes a
-passage, with the document's labels, so retrieval can filter on them before ranking.
+passage, with the document's labels, so retrieval can filter on them before ranking. A document may
+also list the catalogued jobs its fix calls for (jobs, DD37): the only jobs enrichment may recommend
+on its authority.
 
 The database enforces the access rules itself: the reader identity the service uses can see only
 approved, internal passages (row-level security), so a superseded or restricted document cannot
@@ -24,6 +26,7 @@ REQUIRED = ("id", "title", "type", "service", "versions", "owner", "access", "st
 STATUSES = ("approved", "superseded", "draft")
 ACCESS = ("internal", "restricted")
 TYPES = ("runbook", "resolution")
+JOB_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
 
 @dataclass
@@ -63,6 +66,10 @@ def parse_document(text: str, name: str = "") -> tuple[dict, str]:
     if not isinstance(meta["versions"], list) or not all(re.fullmatch(r"\d+\.x", str(v)) for v in meta["versions"]):
         raise DocumentError(f"{name}: versions must be a list such as [\"2.x\"]")
     meta["approved_on"] = str(meta["approved_on"])
+    jobs = meta.get("jobs") or []
+    if not isinstance(jobs, list) or not all(isinstance(j, str) and JOB_ID.fullmatch(j) for j in jobs):
+        raise DocumentError(f"{name}: jobs must be a list of catalogued job IDs such as [\"payments-heapdump-restart\"]")
+    meta["jobs"] = jobs
     return meta, match.group(2)
 
 
@@ -70,6 +77,7 @@ def split_passages(meta: dict, body: str) -> list[Passage]:
     """One passage per section. A section with subsections becomes one passage per subsection,
     so "Actions, Level 1" and "Actions, Level 2" can be cited separately."""
     labels = {key: meta[key] for key in ("type", "service", "versions", "owner", "access", "status", "approved_on")}
+    labels["jobs"] = list(meta.get("jobs") or [])
     passages: list[Passage] = []
     sections = re.split(r"^## +", body, flags=re.M)
     for section in sections[1:]:
@@ -178,7 +186,7 @@ def search(conn, query_vector, service: str, version: str, limit: int = 5, skip_
 
     rows = conn.execute(
         """
-        SELECT id, doc_id, doc_title, section, content, type, 1 - (embedding <=> %(q)s) AS score
+        SELECT id, doc_id, doc_title, section, content, type, jobs, 1 - (embedding <=> %(q)s) AS score
         FROM passages
         WHERE service = %(service)s AND %(version)s = ANY(versions)
           AND status = 'approved' AND access = 'internal'
@@ -189,7 +197,7 @@ def search(conn, query_vector, service: str, version: str, limit: int = 5, skip_
         {"q": np.array(query_vector), "service": service, "version": major_version(version), "limit": limit,
          "skip": _patterns(skip_sections)},
     ).fetchall()
-    keys = ("id", "doc_id", "doc_title", "section", "content", "type", "score")
+    keys = ("id", "doc_id", "doc_title", "section", "content", "type", "jobs", "score")
     return [dict(zip(keys, row)) for row in rows]
 
 
@@ -198,14 +206,14 @@ def sections(conn, doc_id: str, prefixes) -> list[dict]:
     gives, such as a runbook's Diagnosis and then its Actions. Approved, internal passages only."""
     rows = conn.execute(
         """
-        SELECT id, doc_id, doc_title, section, content, type
+        SELECT id, doc_id, doc_title, section, content, type, jobs
         FROM passages
         WHERE doc_id = %(doc)s AND status = 'approved' AND access = 'internal'
           AND lower(section) LIKE ANY(%(want)s)
         """,
         {"doc": doc_id, "want": _patterns(prefixes)},
     ).fetchall()
-    keys = ("id", "doc_id", "doc_title", "section", "content", "type")
+    keys = ("id", "doc_id", "doc_title", "section", "content", "type", "jobs")
     found = [dict(zip(keys, row)) for row in rows]
     order = [p.lower() for p in prefixes]
     return sorted(found, key=lambda r: (next(i for i, p in enumerate(order) if r["section"].lower().startswith(p)), r["id"]))

@@ -58,6 +58,12 @@ def check(path: Path, required_sections: list[str]) -> list[str]:
                                  or not all(re.fullmatch(r"\d+\.x", str(v)) for v in versions)):
         problems.append(f"{path.name}: versions is {versions!r}; it must be a list of releases such as [\"2.x\"]. "
                         "Set the release the article covers before approving it")
+    # The catalogued jobs the document's fix calls for (DD37): the same rule as ingestion.
+    jobs = meta.get("jobs")
+    if jobs is not None and (not isinstance(jobs, list)
+                             or not all(isinstance(j, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", j) for j in jobs)):
+        problems.append(f"{path.name}: jobs is {jobs!r}; it must be a list of catalogued job IDs such as "
+                        "[\"payments-heapdump-restart\"], or left out")
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(meta.get("approved_on", ""))):
         problems.append(f"{path.name}: approved_on is not a date (YYYY-MM-DD)")
     if not re.search(rf"^# {re.escape(str(meta.get('title', '')))}$", body, re.M):

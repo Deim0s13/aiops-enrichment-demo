@@ -16,8 +16,11 @@ access: internal         # internal | restricted
 status: approved         # approved | superseded | draft
 superseded_by: ""        # for a superseded document, the one that replaced it
 approved_on: 2026-09-15
+jobs: [payments-heapdump-restart]   # optional: the catalogued jobs this document's fix calls for
 ---
 ```
+
+`jobs` is the document's authority for level 2 (DD37). Enrichment offers the model only the catalogued jobs that the retrieved documents list, and keeps a recommended job only if a document behind the documented fix lists it. A runbook that warns against a job, as KB-RB-026 warns against `payments-db-failover`, leaves it out, so no reading of the warning can turn it into a recommendation. The knowledge bot drafts resolutions without `jobs`; the reviewer adds one if the resolution's fix calls for it.
 
 Every resolution follows one template, `tools/knowledge/resolution-template.md`: the metadata above, then Summary, an optional Background, Timeline, What we found, Resolution, Root cause and follow-up, and Lessons, in that order (DD33). `tools/knowledge/check.py` checks every document against these rules and every resolution against the template; GitHub runs it on each pull request that changes `knowledge/`, and branch protection on `main` requires it to pass. Run it yourself with `python tools/knowledge/check.py`. A new document must also be found from the incidents it is for: the enrichment service's relevance gate compares the incident's short description, without the service's name, with each passage, and keeps out a document scoring under 0.72 (DD27). Write titles and symptoms in the alert's own words, and check with `tools/knowledge/gate_score.py`, which scores a document in the enrichment pod; its header has the command. A resolution drafted by the knowledge bot from an engineer's resolution notes (scenario S6) arrives the same way, as a pull request, with `source_incident` and `drafted_by` added to its metadata.
 

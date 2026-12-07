@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS passages (
     approved_on date NOT NULL,
     embedding   vector({knowledge.EMBED_DIM}) NOT NULL
 );
+-- The catalogued jobs a document's fix calls for (DD37). Added to an index built before it existed.
+ALTER TABLE passages ADD COLUMN IF NOT EXISTS jobs text[] NOT NULL DEFAULT '{{}}';
 ALTER TABLE passages ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS reader_sees_approved_internal ON passages;
 """
@@ -97,11 +99,11 @@ def main() -> int:
                 labels = passage.labels
                 conn.execute(
                     """INSERT INTO passages (id, doc_id, doc_title, section, content, type, service, versions, owner,
-                                             access, status, approved_on, embedding)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                             access, status, approved_on, jobs, embedding)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                     (passage.id, passage.doc_id, passage.doc_title, passage.section, passage.content, labels["type"],
                      labels["service"], [str(v) for v in labels["versions"]], labels["owner"], labels["access"],
-                     labels["status"], labels["approved_on"], vector),
+                     labels["status"], labels["approved_on"], labels["jobs"], vector),
                 )
             summary["updated" if doc_id in known else "added"].append(doc_id)
 

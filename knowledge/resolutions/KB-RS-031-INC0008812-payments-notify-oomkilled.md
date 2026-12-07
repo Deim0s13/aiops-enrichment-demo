@@ -8,6 +8,7 @@ owner: Payments Platform Operations
 access: internal
 status: approved
 approved_on: 2026-04-02
+jobs: [payments-heapdump-restart]
 ---
 
 # Resolution: INC0008812, payments-notify OOMKilled during the month-end statement run

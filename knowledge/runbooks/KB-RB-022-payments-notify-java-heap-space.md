@@ -8,6 +8,7 @@ owner: Payments Platform Operations
 access: internal
 status: approved
 approved_on: 2026-02-10
+jobs: [payments-heapdump-restart]
 ---
 
 # payments-notify: java.lang.OutOfMemoryError: Java heap space (2.x)

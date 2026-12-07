@@ -8,6 +8,7 @@ owner: Payments Platform Operations
 access: internal
 status: approved
 approved_on: 2026-05-21
+jobs: [payments-db-failover]
 ---
 
 # payments-notify: database connection pool exhausted, notifications delayed (2.x)

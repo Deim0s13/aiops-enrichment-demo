@@ -8,6 +8,7 @@ owner: Payments Platform Operations
 access: internal
 status: approved
 approved_on: 2026-09-15
+jobs: [payments-heapdump-restart]
 ---
 
 # payments-notify: memory exhaustion and OOMKilled restarts (2.x on OpenShift)

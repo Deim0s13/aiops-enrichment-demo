@@ -1,10 +1,14 @@
-"""The service's checks on the model's answer (design 5.3, rules 3 to 5; DD24, DD26, DD29, DD32), version 6.
+"""The service's checks on the model's answer (design 5.3, rules 3 to 5; DD24, DD26, DD29, DD32, DD37), version 7.
 
 The schema already constrains the answer, but a decoder may ignore a keyword it does not support, so
 nothing is taken on trust:
 - the answer must have the schema's fields, of the right kinds (rule 3), or the call fails;
 - a cause or step citing an ID that was not supplied is dropped, and checks_removed says so (rule 4);
 - a recommended job not in the catalogue is dropped (rule 4);
+- a recommended job is kept only if a document behind the documented fix lists it in its jobs: the
+  approved runbook or resolution decides which job its fix calls for, not the model (DD37). A model
+  that reads "do not fail over with payments-db-failover" as a call for that job cannot get it past
+  this check;
 - the documented fix is for the incident's own failure only: the first likely cause. If no passage
   documents that cause, there is no documented fix, the answer is insufficient_evidence, and its
   steps become low-trust suggestions (rule 5, DD26);
@@ -31,7 +35,7 @@ Change POLICY_VERSION with any change here.
 
 import re
 
-POLICY_VERSION = "policy-v6"
+POLICY_VERSION = "policy-v7"
 # A model sometimes fills a list with a placeholder rather than leaving it empty.
 _PLACEHOLDER = re.compile(r"^(none|none noted|no gaps?|n/?a|nothing)\.?$", re.I)
 
@@ -96,7 +100,9 @@ def _texts(value, field: str) -> list[str]:
 
 
 def apply(answer: dict, evidence_ids: list[str], passage_ids: list[str], job_ids: list[str],
-          diagnostic_gaps: int, research_ids: list[str] | None = None, sources_text: str = "") -> dict:
+          diagnostic_gaps: int, research_ids: list[str] | None = None, sources_text: str = "",
+          doc_jobs: dict[str, list[str]] | None = None) -> dict:
+    """doc_jobs maps each supplied document to the catalogued jobs it calls for (DD37)."""
     required = ("status", "summary", "symptoms", "likely_causes", "next_steps", "suggestions", "recommended_job", "gaps",
                 "manual_review_required")
     missing = [f for f in required if f not in answer]
@@ -196,6 +202,13 @@ def apply(answer: dict, evidence_ids: list[str], passage_ids: list[str], job_ids
             inputs = job.get("inputs") if isinstance(job.get("inputs"), dict) else {}
             job = {"job_id": job["job_id"], "reason": _text(job.get("reason", ""), "recommended_job.reason"),
                    "inputs": {str(k): str(v) for k, v in inputs.items()}}
+    if job is not None:
+        endorsed = {j for d in primary_docs for j in (doc_jobs or {}).get(d, [])}
+        if job["job_id"] not in endorsed:
+            sources = ", ".join(sorted(primary_docs)) or "no document"
+            notes.append(f"The recommended job {job['job_id']} was left out: the documented fix ({sources}) does not "
+                         "call for it.")
+            job = None
 
     if status == "enriched" and not (primary_docs and steps):
         status = "insufficient_evidence"

@@ -9,7 +9,8 @@ For each request from the AAP workflow it:
    (app.research, DD29);
 4. asks the model through the gateway, constrained to a schema built for this request (app.prompt,
    app.model, rule 3);
-5. checks the answer: citations, the catalogue, grounding and manual review (app.policy, rules 4, 5),
+5. checks the answer: citations, the catalogue and the jobs the documented fix calls for, grounding and
+   manual review (app.policy, rules 4, 5, DD37),
    drops suggestions that repeat the documented fix, then has a second model call check every claim
    against the sources it cites (app.review, DD31);
 6. returns the answer with the evidence it considered, the passages it used and its provenance.
@@ -38,7 +39,7 @@ from pydantic import BaseModel, Field
 from app import drafting, injection, knowledge, model, policy, prompt, research, retrieval, review, tracing
 from app.sanitise import sanitise, sanitise_tree
 
-SERVICE_VERSION = "0.8.1"
+SERVICE_VERSION = "0.9.0"
 # A suggestion scoring at or above this against a documented step repeats it (DD32).
 # Provisional: phase 06 reports the scores of its memory request, to set it from.
 REPEAT_THRESHOLD = float(os.environ.get("ENRICHMENT_REPEAT_THRESHOLD", "0.85"))
@@ -244,6 +245,14 @@ def _enrich(request: EnrichRequest, root, trace_ref: str) -> dict:
             retrieval_gaps.append(f"No approved runbook or resolution for {target} met the relevance threshold of "
                                   f"{retrieval.THRESHOLD:.2f}{best}.")
     passage_ids = [p["id"] for p in passages]
+    # The catalogued jobs the retrieved documents call for (DD37). The model is offered only those, and
+    # the policy keeps a job only if a document behind the documented fix calls for it.
+    doc_jobs: dict[str, list[str]] = {}
+    for passage in passages:
+        doc_jobs.setdefault(passage["doc_id"], list(passage.get("jobs") or []))
+    called_for = {job for jobs in doc_jobs.values() for job in jobs}
+    offered = [entry for entry in catalogue if entry["id"] in called_for]
+    offered_ids = [entry["id"] for entry in offered]
 
     # No documented fix: research the vendor documentation of a dependency the evidence names (DD29).
     researched, research_candidates, sources = [], [], []
@@ -266,8 +275,8 @@ def _enrich(request: EnrichRequest, root, trace_ref: str) -> dict:
     research_ids = [c["id"] for c in researched]
 
     # Rule 3.
-    schema = prompt.schema(evidence_ids, passage_ids, job_ids, insufficient, research_ids)
-    user = prompt.user_message(incident, version, evidence, passages, catalogue, insufficient, researched)
+    schema = prompt.schema(evidence_ids, passage_ids, offered_ids, insufficient, research_ids)
+    user = prompt.user_message(incident, version, evidence, passages, offered, insufficient, researched)
     with tracing.span("model", "CHAT_MODEL",
                       {"messages": [{"role": "system", "content": prompt.SYSTEM}, {"role": "user", "content": user}],
                        "response_schema": schema}) as step:
@@ -288,7 +297,8 @@ def _enrich(request: EnrichRequest, root, trace_ref: str) -> dict:
     # Rules 4 and 5.
     with tracing.span("check", "PARSER") as step:
         try:
-            checked = policy.apply(answer, evidence_ids, passage_ids, job_ids, diagnostic_gaps, research_ids, user)
+            checked = policy.apply(answer, evidence_ids, passage_ids, job_ids, diagnostic_gaps, research_ids, user,
+                                   doc_jobs)
         except policy.AnswerError as error:
             log.warning("trace=%s model answer refused: %s", trace_ref, error)
             raise HTTPException(status_code=502, detail=f"The model's answer did not follow the schema: {error}.") from None
@@ -349,6 +359,8 @@ def _enrich(request: EnrichRequest, root, trace_ref: str) -> dict:
             "service": incident["cmdb_ci"],
             "target_version": version,
             "source_ids": passage_ids,
+            # The catalogue supplied, and the jobs offered to the model because a document calls for them (DD37).
+            "catalogue": {"supplied": job_ids, "offered": offered_ids},
             "candidates": [{"id": c["id"], "score": c["score"], "gated": c.get("gated", False)} for c in candidates[:10]],
             "document_gate": {"bar": retrieval.DOCUMENT_GATE, "scores": verdict["documents"], "passed": verdict["passed"]},
             "research": {"version": research.RESEARCH_VERSION, "sources": [s["id"] for s in sources],
