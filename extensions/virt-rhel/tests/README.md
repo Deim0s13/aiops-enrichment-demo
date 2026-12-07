@@ -16,6 +16,7 @@ These files support the tests for the optional RHEL on OpenShift Virtualization 
 | 8 | A rule in our namespace can use the guest filesystem metrics the platform collects | `test8-guest-filesystem-rule.yml`, with user workload monitoring on |
 | 9 | The diagnostic identity reads VMs and guest filesystems through the API, with no SSH, and nothing more | `test9-diag-access.yml` |
 | 10 | A ReadWriteOnce data disk makes a VM not live migratable and fires `VMCannotBeEvicted` | `test10-data-disk.yml`, `virtctl addvolume` |
+| 11 | A malware scan that matches ACME's own harmless signature raises `detected-malware` in Lightspeed, which reaches the EDA event stream, and does so again after a clean scan | In the guest: `dnf install yara`; the rule `ACME_Demo_Test_Implant` in `/etc/insights-client/signatures/acme-demo.yar`; the marker string in `/opt/acme-statements/.cache-helper`; `test_scan: false` and `filesystem_scan_only: [/opt/acme-statements]` in `malware-detection-config.yml`; `insights-client --collector malware-detection`. In the console, the integration's event types include Malware detection > Detected malware |
 
 Work in a terminal whose `KUBECONFIG` points at the Virt cluster only (`~/.kube/virt-rhel`), so that nothing here touches the demo cluster. The SSH key is `~/.ssh/aiops-virt`, kept for these tests alone.
 
