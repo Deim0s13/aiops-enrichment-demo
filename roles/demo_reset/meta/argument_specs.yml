@@ -61,3 +61,8 @@ argument_specs:
         type: bool
         default: true
         description: Refresh the index after removing the resolutions; false when the cluster has gone.
+      demo_reset_knowledge_extra_dirs:
+        type: list
+        elements: str
+        default: []
+        description: Further corpus directories in the repository, from an optional extension (DD38).

@@ -3,7 +3,7 @@ argument_specs:
   main:
     short_description: Serve MessageHub's fictional documentation site as an outside site
     description:
-      - Publishes the pages in vendor-docs/messagehub, with a sitemap, from a small web server in a namespace of its own,
+      - Publishes the pages in vendor-docs/messagehub, or another folder of HTML pages, with a sitemap, from a small web server in a namespace of its own,
         behind a TLS route and reachable only through the cluster's router (DD29).
       - Proves the site and its sitemap from the laptop, through the route.
     options:
@@ -17,3 +17,15 @@ argument_specs:
       vendor_docs_checks:
         type: bool
         description: Prove the site through its route.
+      vendor_docs_name:
+        type: str
+        description: Name of the site's route, service and server.
+      vendor_docs_source:
+        type: path
+        description: The folder of HTML pages to serve.
+      vendor_docs_title:
+        type: str
+        description: How the report names the site.
+      vendor_docs_check_page:
+        type: str
+        description: A page the check reads through the route, besides the sitemap.

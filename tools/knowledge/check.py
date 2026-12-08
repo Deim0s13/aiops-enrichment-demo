@@ -15,6 +15,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "knowledge"
+# An optional extension's corpus folders (DD38), loaded into the same index, so checked by the same rules.
+CORPORA = [CORPUS] + sorted(p for p in (ROOT / "extensions").glob("*/knowledge") if p.is_dir())
 TEMPLATE = Path(__file__).resolve().parent / "resolution-template.md"
 REQUIRED = ("id", "title", "type", "service", "versions", "owner", "access", "status", "approved_on")
 CHOICES = {"type": ("runbook", "resolution"), "access": ("internal", "restricted"),
@@ -83,18 +85,23 @@ def check(path: Path, required_sections: list[str]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    paths = [Path(a) for a in argv] or sorted(p for p in CORPUS.rglob("*.md") if p.name.lower() != "readme.md")
+    corpus = sorted(p for c in CORPORA for p in c.rglob("*.md") if p.name.lower() != "readme.md")
+    paths = [Path(a) for a in argv] or corpus
     sections = template_sections()
     problems, ids = [], {}
     for path in paths:
         problems += check(path, sections)
-    for path in sorted(p for p in CORPUS.rglob("*.md") if p.name.lower() != "readme.md") + [
-            p for p in paths if CORPUS not in p.resolve().parents]:
+    for path in corpus + [p for p in paths if not any(c in p.resolve().parents for c in CORPORA)]:
         try:
             ids.setdefault(split(path.read_text())[0].get("id"), set()).add(path.resolve())
         except (ValueError, yaml.YAMLError):
             pass
     problems += [f"id {i} is used by {', '.join(sorted(p.name for p in ps))}" for i, ps in ids.items() if i and len(ps) > 1]
+    names: dict[str, set] = {}
+    for path in corpus:
+        names.setdefault(path.name, set()).add(path.resolve())
+    problems += [f"{n} is the name of {len(ps)} documents; the index loads documents by file name" for n, ps in names.items()
+                 if len(ps) > 1]
     for problem in problems:
         print(problem)
     print(f"{len(paths)} document(s) checked; {len(problems)} problem(s).")

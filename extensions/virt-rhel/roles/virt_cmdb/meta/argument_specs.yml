@@ -1,0 +1,29 @@
+---
+argument_specs:
+  main:
+    short_description: Add what the Virt cluster and the guest agent report to the guests' configuration items (DD43)
+    description:
+      - Reads each VM and its running instance from the Virt cluster's API, including what the guest agent reports.
+      - On each Linux server records its IP address, operating system and version, CPUs and memory, and that it is
+        virtual; on each virtual machine instance its object ID (the VM's UID), state, CPUs and memory.
+      - Relates each server to its instance with ServiceNow's "Virtualized by::Virtualizes", the server as parent.
+      - Reads every field and relationship back and sets virt_cmdb_checks and virt_cmdb_report. Phase 04, run with the
+        extension's inventory, must have created the configuration items first.
+      - Uses the Virt cluster's credentials from module_defaults, and the core servicenow role's admin connection.
+    options:
+      virt_cmdb_namespace:
+        type: str
+        required: true
+        description: The VMs' namespace.
+      virt_cmdb_items:
+        type: dict
+        required: true
+        description: >-
+          The extension's configuration items, keyed by name, each with kind (rhel-server or virtual-machine), class and
+          vm, the VM it describes.
+      virt_cmdb_relation:
+        type: str
+        description: The CMDB relationship type from each server to its instance.
+      virt_cmdb_os:
+        type: str
+        description: The operating system recorded on each Linux server.

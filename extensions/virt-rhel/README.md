@@ -11,8 +11,9 @@ The build follows the core's rules ([AGENTS.md](../../AGENTS.md), [SECURITY.md](
 | 3 | The Virt cluster's and Lightspeed's secrets in Vault | |
 | 4 | The extension's execution environment | |
 | 5 | X0, preflight | |
-| 6 | X1, the Virt platform and the RHEL guests | Built; to be proved on a cluster |
-| 7 | X2 and X3: the core's phases with the extension, and connecting the two environments | Not built yet |
+| 6 | X1, the Virt platform and the RHEL guests | Proved on 8 December 2026 |
+| 7 | X2a, the core's phases 04 to 06 with the extension, and the CMDB | Built; to be proved |
+| 8 | X2b and X3: the extension's AAP content, phase 07 with the extension, and connecting the two environments | Not built yet |
 
 ## What you need
 
@@ -146,14 +147,38 @@ A first run takes about 15 minutes, most of it cloning the root disks. A rerun c
 
 Do not run `insights-client --status` on a guest straight after it registers: before Lightspeed's inventory knows the host, it marks the host unregistered locally, and the daily upload stops (test 4).
 
-## The test VM
+## 7 X2a, the core's phases with the extension, and the CMDB
 
-The connectivity tests left a VM, `rhel9-test`, in the project `virt-rhel-test`. When you no longer need it, remove it from your Red Hat organisation first, inside the guest, then delete the project:
+The core has a few settings, empty in its own inventory, that the extension fills (design, DD38): more configuration items, groups, catalogue entries, knowledge, vendor documentation and research sources. From now on, run every core phase with both inventories, or a core rerun leaves out what the extension added.
 
-```bash
-sudo rhc disconnect
-```
+Phase 05 reads the knowledge from GitHub, so commit and push first. Then rerun X1, which now also labels S8's shipped alert at source (DD41) and changes nothing else:
 
 ```bash
-oc delete project virt-rhel-test
+ansible-navigator run extensions/virt-rhel/01_virt_platform.yml --eei localhost/aiops-demo-ee-virt:latest -i inventory/hosts.yml -i extensions/virt-rhel/inventory/hosts.yml
 ```
+
+Phase 04 creates the three teams (ACME Linux Operations, ACME Virtualisation Platform and ACME Security Operations) and, for each guest, a Linux server and a virtual machine instance in their CMDB classes (DD43):
+
+```bash
+ansible-navigator run playbooks/04_servicenow.yml -i inventory/hosts.yml -i extensions/virt-rhel/inventory/hosts.yml
+```
+
+Phase 05 loads the S7 runbook and past resolution and the S9 containment runbook into the knowledge index, and serves the mirror of Red Hat's runbook for `VMCannotBeEvicted` (OI13):
+
+```bash
+ansible-navigator run playbooks/05_knowledge.yml -i inventory/hosts.yml -i extensions/virt-rhel/inventory/hosts.yml
+```
+
+Phase 06 adds the mirror to the enrichment service's research sources, for the VM instances only:
+
+```bash
+ansible-navigator run playbooks/06_enrichment.yml -i inventory/hosts.yml -i extensions/virt-rhel/inventory/hosts.yml
+```
+
+Then the extension's CMDB step adds what the Virt cluster and the guest agent report to each configuration item, as discovery would, relates each server to its instance, and reads it all back (OI15):
+
+```bash
+ansible-navigator run extensions/virt-rhel/02_cmdb.yml --eei localhost/aiops-demo-ee-virt:latest -i inventory/hosts.yml -i extensions/virt-rhel/inventory/hosts.yml
+```
+
+The knowledge pull request check runs only on changes under `knowledge/`. Add `"extensions/*/knowledge/**"` to the paths in `.github/workflows/knowledge.yml`, so a change to the extension's knowledge is checked too (OI18).

@@ -1,0 +1,256 @@
+---
+# DD43: the guests' configuration items, as discovery would fill them. Phase 04 creates them, in their
+# classes and with their support groups; this adds what only the Virt cluster and the guest agent know,
+# and the relationship between each server and its instance.
+
+- name: Read the VMs
+  kubernetes.core.k8s_info:
+    api_version: kubevirt.io/v1
+    kind: VirtualMachine
+    namespace: "{{ virt_cmdb_namespace }}"
+  register: virt_cmdb_vms
+  until: virt_cmdb_vms is not failed
+  retries: 3
+  delay: 5
+  no_log: true
+
+- name: Read their running instances, with what the guest agent reports
+  kubernetes.core.k8s_info:
+    api_version: kubevirt.io/v1
+    kind: VirtualMachineInstance
+    namespace: "{{ virt_cmdb_namespace }}"
+  register: virt_cmdb_vmis
+  until: virt_cmdb_vmis is not failed
+  retries: 3
+  delay: 5
+  no_log: true
+
+# Reduced to the few facts the CMDB records, before anything loops over them.
+- name: Keep what the CMDB records for each VM
+  ansible.builtin.set_fact:
+    virt_cmdb_found: "{{ virt_cmdb_found_json | from_json }}"
+  vars:
+    virt_cmdb_found_json: >-
+      {%- set units = {'Ki': 1 / 1024, 'Mi': 1, 'Gi': 1024, 'Ti': 1048576} -%}
+      {%- set out = {} -%}
+      {%- for vm in virt_cmdb_vms.resources -%}
+      {%- set vmi = virt_cmdb_vmis.resources | selectattr('metadata.name', 'equalto', vm.metadata.name) | first | default({}) -%}
+      {%- set cpu = (vmi.spec | default({})).domain.cpu | default({}) -%}
+      {%- set mem = ((vmi.spec | default({})).domain.memory | default({})).guest | default('') | string -%}
+      {%- set parsed = mem | regex_findall('^([0-9]+)(Ki|Mi|Gi|Ti)$') | first | default([]) | list -%}
+      {%- set os = (vmi.status | default({})).guestOSInfo | default({}) -%}
+      {%- set ips = ((vmi.status | default({})).interfaces | default([])) | map(attribute='ipAddress') | select('defined') | select | list -%}
+      {%- set _ = out.update({vm.metadata.name: {
+            'uid': vm.metadata.uid,
+            'running': (vmi.status | default({})).phase | default('') == 'Running',
+            'os_name': os.name | default(''),
+            'os_version': os.versionId | default(''),
+            'ip': ips | first | default(''),
+            'cpus': (cpu.cores | default(1) | int) * (cpu.sockets | default(1) | int) * (cpu.threads | default(1) | int),
+            'memory_mib': ((parsed[0] | int) * units[parsed[1]]) | int if parsed | length == 2 else 0}}) -%}
+      {%- endfor -%}
+      {{ out | to_json }}
+
+- name: Stop if a VM is not running or its guest agent has not reported
+  ansible.builtin.assert:
+    that: >-
+      virt_cmdb_items.values() | map(attribute='vm') | unique
+      | reject('in', virt_cmdb_found | dict2items | selectattr('value.running') | selectattr('value.os_version')
+                    | selectattr('value.ip') | map(attribute='key') | list)
+      | list | length == 0
+    fail_msg: >-
+      These VMs are not running in {{ virt_cmdb_namespace }}, or their guest agent has not yet reported the operating
+      system and an IP address: {{ virt_cmdb_items.values() | map(attribute='vm') | unique
+      | reject('in', virt_cmdb_found | dict2items | selectattr('value.running') | selectattr('value.os_version')
+                     | selectattr('value.ip') | map(attribute='key') | list) | join(', ') }}. Run 01_virt_platform.yml.
+    quiet: true
+
+- name: Connect to ServiceNow
+  ansible.builtin.include_role:
+    name: servicenow
+    tasks_from: connect
+
+- name: Find the configuration items phase 04 created
+  servicenow.itsm.api_info:
+    instance: "{{ servicenow_instance }}"
+    resource: cmdb_ci
+    sysparm_query: "nameIN{{ virt_cmdb_items.keys() | join(',') }}"
+    columns: [sys_id, name, sys_class_name]
+    exclude_reference_link: true
+  register: virt_cmdb_cis
+  until: virt_cmdb_cis is not failed
+  retries: 3
+  delay: 5
+
+- name: Stop if phase 04 has not created them in their classes
+  ansible.builtin.assert:
+    that: virt_cmdb_missing | length == 0
+    fail_msg: >-
+      ServiceNow has no {{ virt_cmdb_missing | join(', ') }} in the expected class. Run playbooks/04_servicenow.yml with
+      the extension's inventory first.
+    quiet: true
+  vars:
+    virt_cmdb_missing: >-
+      {{ virt_cmdb_items | dict2items | rejectattr('key', 'in', virt_cmdb_cis.record
+         | map(attribute='name') | list) | map(attribute='key') | list
+         + virt_cmdb_items | dict2items | selectattr('key', 'in', virt_cmdb_cis.record | map(attribute='name') | list)
+           | rejectattr('value.class', 'in', virt_cmdb_cis.record | map(attribute='sys_class_name') | list)
+           | map(attribute='key') | list }}
+
+- name: Work out each configuration item's discovered fields
+  ansible.builtin.set_fact:
+    virt_cmdb_fields: "{{ virt_cmdb_fields_json | from_json }}"
+  vars:
+    virt_cmdb_fields_json: >-
+      {%- set out = {} -%}
+      {%- for name, item in virt_cmdb_items.items() -%}
+      {%- set vm = virt_cmdb_found[item.vm] -%}
+      {%- if item.kind == 'rhel-server' -%}
+      {%- set _ = out.update({name: {'host_name': name, 'ip_address': vm.ip, 'os': virt_cmdb_os,
+            'os_version': vm.os_version, 'cpu_count': vm.cpus | string, 'ram': vm.memory_mib | string, 'virtual': 'true'}}) -%}
+      {%- else -%}
+      {%- set _ = out.update({name: {'object_id': vm.uid, 'state': 'on' if vm.running else 'off',
+            'cpus': vm.cpus | string, 'memory': vm.memory_mib | string}}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out | to_json }}
+
+- name: Record what the Virt cluster and the guest agent report
+  ansible.builtin.include_role:
+    name: servicenow
+    tasks_from: record
+  loop: "{{ virt_cmdb_items | dict2items }}"
+  loop_control:
+    loop_var: virt_cmdb_item
+    label: "{{ virt_cmdb_item.key }}"
+  vars:
+    servicenow_record:
+      kind: configuration item
+      key: "ci:{{ virt_cmdb_item.key }}"
+      label: "{{ virt_cmdb_item.key }}"
+      table: "{{ virt_cmdb_item.value.class }}"
+      query: "name={{ virt_cmdb_item.key }}"
+      data: "{{ {'name': virt_cmdb_item.key} | combine(virt_cmdb_fields[virt_cmdb_item.key]) }}"
+
+- name: Find the relationship type
+  servicenow.itsm.api_info:
+    instance: "{{ servicenow_instance }}"
+    resource: cmdb_rel_type
+    sysparm_query: "name={{ virt_cmdb_relation }}"
+    columns: [sys_id, name]
+  register: virt_cmdb_rel_type
+  until: virt_cmdb_rel_type is not failed
+  retries: 3
+  delay: 5
+
+- name: Stop if the instance has no such relationship type
+  ansible.builtin.assert:
+    that: virt_cmdb_rel_type.record | length == 1
+    fail_msg: "ServiceNow has no relationship type named {{ virt_cmdb_relation }}."
+    quiet: true
+
+# Each server is virtualised by its instance: the server is the parent (DD43).
+- name: Pair each server with its instance
+  ansible.builtin.set_fact:
+    virt_cmdb_pairs: "{{ virt_cmdb_pairs_json | from_json }}"
+    virt_cmdb_rel_type_id: "{{ virt_cmdb_rel_type.record[0].sys_id }}"
+  vars:
+    virt_cmdb_pairs_json: >-
+      {%- set out = [] -%}
+      {%- for name, item in virt_cmdb_items.items() if item.kind == 'rhel-server' -%}
+      {%- for other, peer in virt_cmdb_items.items() if peer.kind == 'virtual-machine' and peer.vm == item.vm -%}
+      {%- set _ = out.append({'server': name, 'instance': other}) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ out | to_json }}
+
+- name: Relate each server to its virtual machine instance
+  ansible.builtin.include_role:
+    name: servicenow
+    tasks_from: record
+  loop: "{{ virt_cmdb_pairs }}"
+  loop_control:
+    loop_var: virt_cmdb_pair
+    label: "{{ virt_cmdb_pair.server }} {{ virt_cmdb_relation }} {{ virt_cmdb_pair.instance }}"
+  vars:
+    servicenow_record:
+      kind: relationship
+      key: "rel:{{ virt_cmdb_pair.server }}"
+      label: "{{ virt_cmdb_pair.server }} {{ virt_cmdb_relation }} {{ virt_cmdb_pair.instance }}"
+      table: cmdb_rel_ci
+      query: >-
+        parent={{ servicenow_ids['ci:' ~ virt_cmdb_pair.server] }}^child={{ servicenow_ids['ci:' ~ virt_cmdb_pair.instance]
+        }}^type={{ virt_cmdb_rel_type_id }}
+      data:
+        parent: "{{ servicenow_ids['ci:' ~ virt_cmdb_pair.server] }}"
+        child: "{{ servicenow_ids['ci:' ~ virt_cmdb_pair.instance] }}"
+        type: "{{ virt_cmdb_rel_type_id }}"
+
+- name: Read the configuration items back
+  servicenow.itsm.api_info:
+    instance: "{{ servicenow_instance }}"
+    resource: "{{ item.value.class }}"
+    sysparm_query: "name={{ item.key }}"
+    columns: "{{ ['sys_id', 'support_group'] + virt_cmdb_fields[item.key].keys() | list }}"
+    exclude_reference_link: true
+  loop: "{{ virt_cmdb_items | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: virt_cmdb_read
+  until: virt_cmdb_read is not failed
+  retries: 3
+  delay: 5
+
+- name: Read the relationships back
+  servicenow.itsm.api_info:
+    instance: "{{ servicenow_instance }}"
+    resource: cmdb_rel_ci
+    sysparm_query: >-
+      type={{ virt_cmdb_rel_type.record[0].sys_id }}^parentIN{{ virt_cmdb_items.keys() | map('regex_replace', '^', 'ci:')
+      | map('extract', servicenow_ids) | join(',') }}
+    columns: [parent, child]
+    exclude_reference_link: true
+  register: virt_cmdb_rels
+  until: virt_cmdb_rels is not failed
+  retries: 3
+  delay: 5
+
+- name: Check every field and relationship
+  ansible.builtin.set_fact:
+    virt_cmdb_checks: "{{ virt_cmdb_checks_json | from_json }}"
+  vars:
+    virt_cmdb_checks_json: >-
+      {%- set out = [] -%}
+      {%- for r in virt_cmdb_read.results -%}
+      {%- set have = r.record | first | default({}) -%}
+      {%- set want = virt_cmdb_fields[r.item.key] -%}
+      {%- set bad = [] -%}
+      {%- for k, v in want.items() if have[k] is not defined or have[k] | string != v | string -%}
+      {%- set _ = bad.append(k) -%}
+      {%- endfor -%}
+      {%- set _ = out.append({'name': r.item.key ~ ' (' ~ r.item.value.class ~ ') records what the Virt cluster reports',
+            'passed': have | length > 0 and bad | length == 0,
+            'detail': ('fields not recorded as sent: ' ~ bad | join(', ')) if bad | length > 0
+                      else want | dict2items | map(attribute='key') | zip(want.values()) | map('join', '=') | join(', ')}) -%}
+      {%- endfor -%}
+      {%- for name, item in virt_cmdb_items.items() if item.kind == 'rhel-server' -%}
+      {%- set peers = [] -%}
+      {%- for other, peer in virt_cmdb_items.items() if peer.kind == 'virtual-machine' and peer.vm == item.vm -%}
+      {%- set _ = peers.append(other) -%}
+      {%- endfor -%}
+      {%- set children = virt_cmdb_rels.record | selectattr('parent', 'equalto', servicenow_ids['ci:' ~ name]) | map(attribute='child') | list -%}
+      {%- set related = [] -%}
+      {%- for other in peers if servicenow_ids['ci:' ~ other] in children -%}
+      {%- set _ = related.append(other) -%}
+      {%- endfor -%}
+      {%- set _ = out.append({'name': name ~ ' ' ~ virt_cmdb_relation ~ ' ' ~ peers | join(', '),
+            'passed': peers | length > 0 and related | length == peers | length,
+            'detail': 'related to ' ~ (related | join(', ') or 'nothing') ~ ', the server as parent'}) -%}
+      {%- endfor -%}
+      {{ out | to_json }}
+
+- name: Report what was found and changed
+  ansible.builtin.set_fact:
+    virt_cmdb_report: >-
+      {{ servicenow_results | map(attribute='kind') | zip(servicenow_results | map(attribute='label'),
+         servicenow_results | map(attribute='action')) | map('join', ' ') | list }}

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>VMCannotBeEvicted | OpenShift runbooks (mirror)</title>
+<meta name="last-updated" content="2026-11-09"><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body{font-family:system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;line-height:1.5;color:#1d2433}
+header,footer{color:#5b6475;font-size:.9rem}nav a{margin-right:1rem}code,pre{background:#eef1f6}code{padding:0 .25rem}pre{padding:.5rem;overflow-x:auto}
+h1{font-size:1.6rem}h2{font-size:1.2rem;margin-top:2rem}</style></head>
+<body><header><strong>OpenShift runbooks</strong> (a mirror of Red Hat's public runbooks, for the ACME Bank demonstration) <nav><a href="index.html">Home</a> <a href="vmcannotbeevicted.html">VMCannotBeEvicted</a></nav></header>
+<main><h1>VMCannotBeEvicted</h1>
+<section id="meaning"><h2>Meaning</h2><p>This alert fires when the eviction strategy of a virtual machine (VM) is set to <code>LiveMigration</code> but the VM is not migratable.</p></section>
+<section id="impact"><h2>Impact</h2><p>Non-migratable VMs prevent node eviction. This condition affects operations such as node drain and updates.</p></section>
+<section id="diagnosis"><h2>Diagnosis</h2><ol>
+<li><p>Check the VMI configuration to determine whether the value of <code>evictionStrategy</code> is <code>LiveMigrate</code> of the VMI:</p><pre><code>$ oc get vmis -o yaml</code></pre></li>
+<li><p>Check for a <code>False</code> status in the <code>LIVE-MIGRATABLE</code> column to identify VMIs that are not migratable:</p><pre><code>$ oc get vmis -o wide</code></pre></li>
+<li><p>Obtain the details of the VMI and check <code>spec.conditions</code> to identify the issue:</p><pre><code>$ oc get vmi &lt;vmi&gt; -o yaml</code></pre>
+<p>Example output:</p><pre><code>status:
+  conditions:
+  - lastProbeTime: null
+    lastTransitionTime: null
+    message: cannot migrate VMI which does not use masquerade to connect to the pod network
+    reason: InterfaceNotLiveMigratable
+    status: "False"
+    type: LiveMigratable</code></pre></li>
+</ol></section>
+<section id="mitigation"><h2>Mitigation</h2><p>Set the <code>evictionStrategy</code> of the VMI to <code>shutdown</code> or resolve the issue that prevents the VMI from migrating.</p><p>If you cannot resolve the issue, log in to the <a href="https://access.redhat.com">Red Hat Customer Portal</a> and open a support case, attaching the artifacts gathered during the diagnosis procedure.</p></section>
+</main>
+<footer>Last updated 2026-11-09. Mirrored without change from <a href="https://github.com/openshift/runbooks/blob/master/alerts/openshift-virtualization-operator/VMCannotBeEvicted.md">openshift/runbooks, alerts/openshift-virtualization-operator/VMCannotBeEvicted.md</a> at commit 879f9be, converted from Markdown to HTML. Copyright Red Hat, Inc. and the openshift/runbooks contributors, licensed under the Apache License, Version 2.0. Not affiliated with or endorsed by Red Hat's documentation team.</footer></body></html>

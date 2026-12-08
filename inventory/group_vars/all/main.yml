@@ -74,7 +74,11 @@ demo_servicenow:
 #   support_group  the ServiceNow group that supports it, and gets its incidents (the default group if unset)
 #   volumes        persistent volume claims whose use the metrics diagnostic reports
 #   database       for a PostgreSQL database, where the database diagnostic connects (DD36)
-demo_service_map:
+#   kind           what the item is (workload by default): each diagnostic runs only for the kinds it knows
+#   class          its ServiceNow CMDB class (cmdb_ci_appl by default)
+# An optional extension adds its own items through demo_extension_service_map (DD38).
+demo_service_map: "{{ demo_service_map_core | combine(demo_extension_service_map) }}"
+demo_service_map_core:
   payments-notify:
     description: ACME Bank payments notification service (the demo's sample workload)
     namespace: "{{ demo_namespaces.workload }}"
@@ -94,7 +98,9 @@ demo_service_map:
 # The level 2 catalogue (design 5.3): the only jobs enrichment may recommend, each for the configuration
 # items it applies to. The model selection evaluated with the same three. Only payments-heapdump-restart
 # exists as a job (DD35); a recommendation of the other two is advice only, and nothing is launched.
-demo_enrichment_catalogue:
+# An optional extension adds its own entries through demo_extension_catalogue (DD38).
+demo_enrichment_catalogue: "{{ demo_enrichment_catalogue_core + demo_extension_catalogue }}"
+demo_enrichment_catalogue_core:
   - id: payments-heapdump-restart
     services: [payments-notify]
     description: >-
@@ -117,13 +123,40 @@ demo_enrichment_catalogue:
 # (DD29). An allow-list, per service: a source is read only for these services, and only when the
 # evidence names it (match). Its site is the route that publishes it; MessageHub's is phase 05's
 # stand-in for its public documentation. enabled: false takes a source off the list.
-demo_research_sources:
+# An optional extension adds its own sources through demo_extension_research_sources (DD38).
+demo_research_sources: "{{ demo_research_sources_core + demo_extension_research_sources }}"
+demo_research_sources_core:
   - id: messagehub
     name: MessageHub
     services: [payments-notify]
     match: [MessageHub]
     enabled: true
     route: { namespace: "{{ demo_namespaces.vendor_docs }}", name: messagehub-docs }
+
+# The optional extension's hooks (DD38). Each is empty here, so the core builds exactly as it would
+# without them. An extension fills them from its own inventory (extensions/*/inventory), and once it is
+# enabled every core phase runs with that inventory too, so a core rebuild keeps what it added.
+#   service_map          more configuration items, merged into demo_service_map
+#   groups               more support groups, created by phase 04; their incidents qualify for enrichment
+#   catalogue            more catalogue entries, merged into demo_enrichment_catalogue
+#   knowledge_dirs       more corpus folders in this repository, loaded by phase 05 and the index refresh
+#   vendor_docs          more vendor documentation sites for phase 05 to serve: name, namespace, source
+#                        (a folder in this repository), title, check_page
+#   research_sources     more research sources, merged into demo_research_sources
+#   raise_families       incident families the integration stand-in raises an incident for at any severity
+#   diagnostics          more diagnostic job templates, by name, run beside the core's in the workflow;
+#                        the extension declares them before phase 07 runs
+#   remediation_templates  catalogue IDs mapped to job templates the extension declares, so the work note
+#                        can link to them
+demo_extension_service_map: {}
+demo_extension_groups: []
+demo_extension_catalogue: []
+demo_extension_knowledge_dirs: []
+demo_extension_vendor_docs: []
+demo_extension_research_sources: []
+demo_extension_raise_families: []
+demo_extension_diagnostics: []
+demo_extension_remediation_templates: {}
 
 # The payments ledger database (phase 08, DD36): scenario S4's second incident family. Its volume is
 # small, so the month-end batch the demo control runs fills it within minutes while an abandoned

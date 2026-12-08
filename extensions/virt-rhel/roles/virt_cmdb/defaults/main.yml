@@ -1,0 +1,5 @@
+---
+# DD43: ServiceNow's model for a virtual machine: the server is the parent, its instance the child.
+virt_cmdb_relation: "Virtualized by::Virtualizes"
+# Recorded on each Linux server, as ServiceNow's discovery would.
+virt_cmdb_os: Linux Red Hat

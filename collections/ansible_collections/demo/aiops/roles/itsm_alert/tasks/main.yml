@@ -27,9 +27,13 @@
 - name: Handle the alerts that can raise an incident first
   ansible.builtin.set_fact:
     itsm_alert_valid: >-
-      {{ itsm_alert_valid | selectattr('labels.severity', 'defined') | selectattr('labels.severity', 'in', itsm_alert_raise_severities) | list
-         + itsm_alert_valid | rejectattr('labels.severity', 'defined') | list
-         + itsm_alert_valid | selectattr('labels.severity', 'defined') | rejectattr('labels.severity', 'in', itsm_alert_raise_severities) | list }}
+      {{ itsm_alert_valid | selectattr('labels.incident_family', 'in', itsm_alert_raise_families) | list
+         + itsm_alert_valid | rejectattr('labels.incident_family', 'in', itsm_alert_raise_families)
+           | selectattr('labels.severity', 'defined') | selectattr('labels.severity', 'in', itsm_alert_raise_severities) | list
+         + itsm_alert_valid | rejectattr('labels.incident_family', 'in', itsm_alert_raise_families)
+           | rejectattr('labels.severity', 'defined') | list
+         + itsm_alert_valid | rejectattr('labels.incident_family', 'in', itsm_alert_raise_families)
+           | selectattr('labels.severity', 'defined') | rejectattr('labels.severity', 'in', itsm_alert_raise_severities) | list }}
 
 - name: Find the assignment group
   servicenow.itsm.api_info:

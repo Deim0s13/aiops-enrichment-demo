@@ -45,6 +45,21 @@ argument_specs:
         type: list
         elements: dict
         description: The jobs enrichment may recommend, each with id, description and the services it applies to.
+      aap_content_extra_diagnostics:
+        type: list
+        elements: str
+        description: Diagnostic job templates an optional extension declares, run beside the core's in the workflow (DD38).
+      aap_content_linked_templates:
+        type: dict
+        description: Catalogue IDs mapped to job templates an optional extension declares, so the note links to them (DD38).
+      aap_content_raise_families:
+        type: list
+        elements: str
+        description: Incident families the integration stand-in raises an incident for at any severity (DD38).
+      aap_content_knowledge_extra_dirs:
+        type: list
+        elements: str
+        description: Further corpus directories, from an optional extension, that the index refresh loads too (DD38).
       aap_content_workload_url:
         type: str
         required: true

@@ -30,10 +30,10 @@ argument_specs:
         type: dict
         description: >-
           Configuration items to create, keyed by name, each with a description and optionally a support_group, one of
-          servicenow_other_groups (the service map).
+          servicenow_other_groups, and a class, its CMDB table (the service map).
       servicenow_ci_class:
         type: str
-        description: CMDB table the configuration items are created in.
+        description: CMDB table the configuration items are created in, unless an item names its own class.
       servicenow_roles:
         type: list
         elements: dict

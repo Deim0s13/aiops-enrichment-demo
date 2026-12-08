@@ -60,7 +60,8 @@
       {%- set previous = itsm_alert_seen[itsm_alert_this.name] | default({}) -%}
       {%- if itsm_alert_this.status == 'firing' -%}
       {{ ('repeat' if previous.since | default('') == itsm_alert_this.since
-          else ('raise' if itsm_alert_this.severity in itsm_alert_raise_severities else 'hold')) if not itsm_alert_open
+          else ('raise' if itsm_alert_this.severity in itsm_alert_raise_severities
+                or itsm_alert_this.family in itsm_alert_raise_families else 'hold')) if not itsm_alert_open
          else ('repeat' if previous.since | default('') == itsm_alert_this.since else 'add') }}
       {%- else -%}
       {{ 'none' if not itsm_alert_open else ('repeat' if previous.cleared | default('') == itsm_alert_this.ended else 'clear') }}
@@ -119,7 +120,9 @@
       description: "{{ lookup('ansible.builtin.template', 'description.j2') | trim }}"
       category: "{{ itsm_alert_category }}"
       cmdb_ci: "{{ itsm_alert_ci.record | map(attribute='sys_id') | first | default('') }}"
-      assignment_group: "{{ itsm_alert_ci.record | map(attribute='support_group') | select | first | default(itsm_alert_group_id) }}"
+      assignment_group: >-
+        {{ (itsm_alert_ci.record | map(attribute='support_group') | select | first | default(itsm_alert_group_id))
+           if itsm_alert_group_from_ci | bool else itsm_alert_group_id }}
       impact: "{{ itsm_alert_target.impact }}"
       urgency: "{{ itsm_alert_target.urgency }}"
       correlation_id: "{{ itsm_alert_this.correlation }}"

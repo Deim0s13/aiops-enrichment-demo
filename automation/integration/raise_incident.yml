@@ -1,7 +1,8 @@
 ---
 # Monitoring integration stand-in (flow step 1): raises or updates the ServiceNow incident for the
 # alerts in one Alertmanager notification, as svc-monitoring (DD19). Vars from the rulebook:
-# alertmanager_alerts. From the job template: integration_assignment_group and integration_category.
+# alertmanager_alerts. From the job template: integration_assignment_group, integration_category and
+# integration_raise_families, the incident families that raise an incident at any severity (DD38).
 - name: "Integration | Raise or update the incident for an Alertmanager notification"
   hosts: localhost
   gather_facts: false
@@ -13,3 +14,4 @@
         itsm_alert_alerts: "{{ alertmanager_alerts }}"
         itsm_alert_assignment_group: "{{ integration_assignment_group }}"
         itsm_alert_category: "{{ integration_category }}"
+        itsm_alert_raise_families: "{{ integration_raise_families | default([]) }}"

@@ -18,4 +18,10 @@ itsm_alert_default_severity: warning
 # Only these severities raise an incident. Others are added to an open incident for the same problem
 # but never open one: a warning is a monitoring event, a failure is an incident.
 itsm_alert_raise_severities: [critical]
+# Incident families that raise an incident at any severity, where the integration's rules say an alert
+# of that kind is always an incident, such as an extension's platform warning (DD38).
+itsm_alert_raise_families: []
+# New incidents go to their configuration item's support group. False sends them all to
+# itsm_alert_assignment_group instead, as the security detections' rules do (DD42).
+itsm_alert_group_from_ci: true
 itsm_alert_correlation_display: ACME monitoring integration

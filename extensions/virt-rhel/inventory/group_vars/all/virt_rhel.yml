@@ -109,3 +109,99 @@ demo_virt_execution_environment:
   image: localhost/aiops-demo-ee-virt
   name: aiops-demo-ee-virt
   virtctl_path: /usr/local/bin/virtctl
+
+# S8's shipped alert (DD41), labelled at source by the Virt cluster's platform monitoring so that the
+# integration stand-in can raise its incident: the service label names the VM instance's configuration
+# item, which is the VM's name and service_suffix.
+demo_virt_relabel:
+  name: acme-vm-eviction
+  alert: VMCannotBeEvicted
+  service_suffix: -vm
+  incident_family: vm-eviction
+  team: virtualisation-platform
+
+# What the extension adds to the core (DD38), through the core's hooks. Every core phase run with this
+# inventory keeps it; a core run without it builds the core alone.
+
+# DD43: each guest is two configuration items, a Linux server named after its hostname, supported by
+# ACME Linux Operations, and its virtual machine instance, named after the VM and -vm, supported by ACME
+# Virtualisation Platform. Phase 04 creates them in their classes; 02_cmdb.yml adds what the Virt
+# cluster and the guest agent report, and relates each server to its instance. The kinds keep the core's
+# diagnostics, which look at workloads, away from them.
+demo_extension_service_map:
+  acme-app-01:
+    kind: rhel-server
+    class: cmdb_ci_linux_server
+    description: ACME Bank statements server, RHEL 9, running acme-statements
+    support_group: ACME Linux Operations
+    namespace: acme-vms
+    vm: acme-app-01
+  acme-app-01-vm:
+    kind: virtual-machine
+    class: cmdb_ci_vm_instance
+    description: Virtual machine acme-app-01 in acme-vms on the OpenShift Virtualization cluster
+    support_group: ACME Virtualisation Platform
+    namespace: acme-vms
+    vm: acme-app-01
+  acme-batch-01:
+    kind: rhel-server
+    class: cmdb_ci_linux_server
+    description: ACME Bank month-end batch server, RHEL 9
+    support_group: ACME Linux Operations
+    namespace: acme-vms
+    vm: acme-batch-01
+  acme-batch-01-vm:
+    kind: virtual-machine
+    class: cmdb_ci_vm_instance
+    description: Virtual machine acme-batch-01 in acme-vms on the OpenShift Virtualization cluster
+    support_group: ACME Virtualisation Platform
+    namespace: acme-vms
+    vm: acme-batch-01
+
+# The teams that own the guests' operating system, the platform and the security response (DD43).
+# Their incidents qualify for enrichment.
+demo_extension_groups:
+  - name: ACME Linux Operations
+    description: ACME Bank Linux operations team, which runs the bank's RHEL servers. Incidents assigned here qualify for AI enrichment.
+  - name: ACME Virtualisation Platform
+    description: ACME Bank virtualisation platform team, which runs OpenShift Virtualization. Incidents assigned here qualify for AI enrichment.
+  - name: ACME Security Operations
+    description: ACME Bank security operations team, which responds to security detections. Incidents assigned here qualify for AI enrichment.
+
+# S7's catalogued job (DD40): safe and repeatable, never deletes a live log, and leaves the log level,
+# a configuration change, to change management. Its job template comes with X2b.
+demo_extension_catalogue:
+  - id: rhel-varlog-reclaim
+    services: [acme-app-01]
+    description: >-
+      Rotate and compress acme-statements' logs on one RHEL server, and vacuum the systemd journal to
+      100 MB. Use when /var/log is filling with logs that can be rotated. Deletes no live log and changes
+      no logging setting.
+
+# The S7 runbook and past resolution, and the S9 containment runbook, loaded into the same index.
+demo_extension_knowledge_dirs: [extensions/virt-rhel/knowledge]
+
+# DD41: ACME has no runbook for S8, so the service may research Red Hat's public runbook for the alert,
+# mirrored from openshift/runbooks (Apache 2.0) and served as an outside site, as MessageHub's is.
+demo_extension_vendor_docs:
+  - name: openshift-runbooks-docs
+    namespace: vendor-openshift-runbooks
+    source: extensions/virt-rhel/vendor-docs/openshift-runbooks
+    title: Red Hat's OpenShift runbooks (mirror)
+    check_page: vmcannotbeevicted.html
+demo_extension_research_sources:
+  - id: openshift-runbooks
+    name: OpenShift Virtualization runbooks
+    services: [acme-app-01-vm, acme-batch-01-vm]
+    match: [VMCannotBeEvicted, LiveMigrate, LiveMigratable, evictionStrategy, live migration]
+    enabled: true
+    route: { namespace: vendor-openshift-runbooks, name: openshift-runbooks-docs }
+
+# DD41: a VM that cannot be evicted is a warning, but it blocks node drains and upgrades, so ACME's
+# integration rules raise an incident for it.
+demo_extension_raise_families: [vm-eviction]
+
+# X2b: the extension's diagnostics and its catalogued job's template, which its own playbook declares
+# in AAP before phase 07 runs. Empty until then, so phase 07 references nothing that is not there.
+demo_extension_diagnostics: []
+demo_extension_remediation_templates: {}

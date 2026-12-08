@@ -40,6 +40,10 @@
         aap_content_de_image_override: "{{ demo_aap_decision_environment }}"
         aap_content_service_map: "{{ demo_service_map }}"
         aap_content_catalogue: "{{ demo_enrichment_catalogue }}"
+        aap_content_extra_diagnostics: "{{ demo_extension_diagnostics }}"
+        aap_content_linked_templates: "{{ demo_extension_remediation_templates }}"
+        aap_content_raise_families: "{{ demo_extension_raise_families }}"
+        aap_content_knowledge_extra_dirs: "{{ demo_extension_knowledge_dirs }}"
         aap_content_integration_assignment_group: "{{ demo_servicenow.assignment_group }}"
         aap_content_integration_category: "{{ demo_servicenow.category }}"
         aap_content_workload_url: "http://payments-notify.{{ demo_namespaces.workload }}.svc:8080"
@@ -55,7 +59,7 @@
         tasks_from: trigger
       vars:
         servicenow_assignment_group: "{{ demo_servicenow.assignment_group }}"
-        servicenow_other_groups: "{{ demo_servicenow.other_groups }}"
+        servicenow_other_groups: "{{ demo_servicenow.other_groups + demo_extension_groups }}"
         servicenow_trigger_category: "{{ demo_servicenow.category }}"
         servicenow_secret_namespace: "{{ demo_namespaces.aap }}"
 

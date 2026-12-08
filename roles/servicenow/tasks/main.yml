@@ -80,7 +80,8 @@
         include_members: "true"
 
 # Each item's support group is the team that gets its incidents (DD36): the integration stand-in
-# assigns an incident to it, as a bank's integration routes by the CMDB.
+# assigns an incident to it, as a bank's integration routes by the CMDB. An item may name its CMDB class
+# (class), such as an extension's Linux servers and virtual machine instances (DD38, DD43).
 - name: Create or update the configuration items in the service map
   ansible.builtin.include_tasks: record.yml
   loop: "{{ servicenow_configuration_items | dict2items }}"
@@ -91,7 +92,7 @@
     servicenow_record:
       kind: configuration item
       label: "{{ servicenow_ci.key }}"
-      table: "{{ servicenow_ci_class }}"
+      table: "{{ servicenow_ci.value.class | default(servicenow_ci_class) }}"
       query: "name={{ servicenow_ci.key }}"
       data:
         name: "{{ servicenow_ci.key }}"

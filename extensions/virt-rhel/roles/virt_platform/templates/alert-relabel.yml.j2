@@ -1,0 +1,31 @@
+# S8's alert (DD41) is OpenShift Virtualization's own, so it carries none of ACME's labels. The platform
+# monitoring adds them at source, for this alert in the VMs' namespace only: the VM instance's
+# configuration item as the service label, and the incident family and team, so the integration
+# stand-in handles it like any other alert. The alert itself, and every other alert, is unchanged.
+apiVersion: monitoring.openshift.io/v1
+kind: AlertRelabelConfig
+metadata:
+  name: {{ virt_platform_relabel.name }}
+  namespace: openshift-monitoring
+  labels:
+    app.kubernetes.io/part-of: aiops-demo-virt-rhel
+spec:
+  configs:
+    - sourceLabels: [alertname, namespace, name]
+      separator: ";"
+      regex: "{{ virt_platform_relabel.alert }};{{ virt_platform_namespace }};(.+)"
+      targetLabel: service
+      replacement: "${1}{{ virt_platform_relabel.service_suffix }}"
+      action: Replace
+    - sourceLabels: [alertname, namespace]
+      separator: ";"
+      regex: "{{ virt_platform_relabel.alert }};{{ virt_platform_namespace }}"
+      targetLabel: incident_family
+      replacement: "{{ virt_platform_relabel.incident_family }}"
+      action: Replace
+    - sourceLabels: [alertname, namespace]
+      separator: ";"
+      regex: "{{ virt_platform_relabel.alert }};{{ virt_platform_namespace }}"
+      targetLabel: team
+      replacement: "{{ virt_platform_relabel.team }}"
+      action: Replace

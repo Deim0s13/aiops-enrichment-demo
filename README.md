@@ -112,6 +112,18 @@ The model proposes; deterministic controls authorise. Every identity in the flow
 
 All data is fictional: a fictional organisation, ACME Bank, with fictional services, a synthetic knowledge corpus and a fictional vendor's documentation.
 
+## Optional extension: RHEL on OpenShift Virtualization
+
+[`extensions/virt-rhel/`](extensions/virt-rhel/README.md) adds three scenarios on a second demo environment with OpenShift Virtualization, reached from the demo cluster over the internet:
+
+| Scenario | What the audience sees |
+|---|---|
+| S7 RHEL | `/var/log` fills on a RHEL guest after debug logging was left on. The incident goes to the Linux team, and the note gives the runbook's fix with a link to a catalogued job that reclaims the space, while the logging change goes through change management |
+| S8 Platform | A VM becomes impossible to live migrate, which would stall a node drain or upgrade. The incident goes to the virtualisation team, and with no ACME runbook the note cites Red Hat's public runbook for the alert |
+| S9 Security | Red Hat Lightspeed's malware detection matches ACME's own signature on a guest. The incident goes to security operations, with Lightspeed's evidence, and containment stays a person's decision |
+
+The core builds and runs without it. Once it is enabled, every core phase runs with the extension's inventory as well as the core's (`-i inventory/hosts.yml -i extensions/virt-rhel/inventory/hosts.yml`), so that a rebuild keeps what it adds. Its design is in [extensions/virt-rhel/design.md](extensions/virt-rhel/design.md), and its build steps, and how far it has got, in [its README](extensions/virt-rhel/README.md).
+
 ## Documentation
 
 - [Implementation design](docs/implementation-design.md): how the demo implements the reference architecture, its design decisions (DD01 onwards), identities, what it simplifies, and the acceptance criteria
@@ -119,6 +131,7 @@ All data is fictional: a fictional organisation, ACME Bank, with fictional servi
 - [Laptop setup](docs/laptop-setup.md): tools, Vault, secrets, the knowledge bot's GitHub App and preflight
 - [Build guide](docs/build-guide.md): building the demo on each new demo environment, running the scenarios, verify and reset
 - [Model selection](docs/model-selection.md): how the model was chosen, and what a single-GPU demo can and cannot show
+- [RHEL on OpenShift Virtualization](extensions/virt-rhel/README.md): the optional extension's build steps, with its [design](extensions/virt-rhel/design.md) and [connectivity tests](extensions/virt-rhel/tests/README.md)
 - [Security and secrets](SECURITY.md): how secrets are handled and the rules for contributors
 - [Contributing](CONTRIBUTING.md), and [AGENTS.md](AGENTS.md) for AI coding assistants
 

@@ -17,3 +17,5 @@ demo_reset_quiet_delay: 10
 demo_reset_fault_template: "Demo | Trigger memory fault"
 demo_reset_s4_state: ""
 demo_reset_knowledge_state: ""
+# Further corpus directories from an optional extension (DD38), refreshed with the core's.
+demo_reset_knowledge_extra_dirs: []

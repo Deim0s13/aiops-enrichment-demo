@@ -17,8 +17,11 @@ knowledge_password_length: 32
 knowledge_postgres_name: postgres
 knowledge_postgres_credentials_secret: postgres-credentials
 
-# The corpus: Markdown documents under this directory on the repository's branch, README files excepted.
+# The corpus: Markdown documents under this directory on the repository's branch, README files excepted,
+# and under any further directories an optional extension adds (DD38). Each document's file name must be
+# unique across them all: the ingestion Job reads them by file name.
 knowledge_corpus_dir: knowledge
+knowledge_corpus_extra_dirs: []
 # Read at this commit or branch, with this token: the read-only token from Vault by default; the
 # refresh after a merge (DD34) passes the pushed commit and the knowledge bot's token.
 knowledge_source_ref: "{{ knowledge_repository.branch }}"

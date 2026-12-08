@@ -148,7 +148,7 @@
     url: "https://{{ vendor_docs_host }}/{{ item }}"
     validate_certs: "{{ vendor_docs_validate_certs }}"
     return_content: true
-  loop: [sitemap.xml, rate-limits.html]
+  loop: ["sitemap.xml", "{{ vendor_docs_check_page }}"]
   register: vendor_docs_check
   until: vendor_docs_check is not failed
   retries: 12
@@ -159,7 +159,12 @@
   ansible.builtin.set_fact:
     vendor_docs_report:
       - >-
-        Vendor documentation: MessageHub's site at https://{{ vendor_docs_host }}/, {{ vendor_docs_pages | length }} pages
+        Vendor documentation: {{ vendor_docs_title }} at https://{{ vendor_docs_host }}/, {{ vendor_docs_pages | length }} pages
         ({{ vendor_docs_pages | join(', ') }}), in {{ vendor_docs_namespace }}, reachable only through the router;
         {{ ('sitemap lists ' ~ (vendor_docs_check.results[0].content | regex_findall('<loc>') | length) ~ ' pages through the route')
            if vendor_docs_checks | bool else 'not checked' }}
+
+# Every site served in this run, for a phase that serves more than one (DD38).
+- name: Add the site to the run's report
+  ansible.builtin.set_fact:
+    vendor_docs_reports: "{{ vendor_docs_reports | default([]) + vendor_docs_report }}"

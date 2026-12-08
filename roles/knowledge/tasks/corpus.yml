@@ -35,12 +35,21 @@
     knowledge_source_commit: "{{ knowledge_commit.json.sha }}"
     knowledge_paths: >-
       {{ knowledge_tree.json.tree | selectattr('type', 'equalto', 'blob') | map(attribute='path')
-         | select('match', '^' ~ knowledge_corpus_dir ~ '/.+\.md$') | reject('search', '(?i)/readme\.md$') | sort | list }}
+         | select('match', '^(' ~ ([knowledge_corpus_dir] + knowledge_corpus_extra_dirs) | map('regex_escape') | join('|') ~ ')/.+\.md$')
+         | reject('search', '(?i)/readme\.md$') | sort | list }}
 
 - name: Stop if the branch has no corpus
   ansible.builtin.assert:
     that: knowledge_paths | length > 0
     fail_msg: "There are no Markdown documents under {{ knowledge_corpus_dir }}/ on {{ knowledge_repository.branch }}."
+    quiet: true
+
+- name: Stop if two documents share a file name
+  ansible.builtin.assert:
+    that: knowledge_paths | map('basename') | unique | length == knowledge_paths | length
+    fail_msg: >-
+      Documents under {{ ([knowledge_corpus_dir] + knowledge_corpus_extra_dirs) | join(', ') }} share a file name, which the
+      ingestion Job cannot tell apart. Rename one of each pair: {{ knowledge_paths | join(', ') }}.
     quiet: true
 
 - name: Read each document at that commit

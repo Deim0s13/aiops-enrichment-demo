@@ -43,6 +43,7 @@
         virt_platform_namespace: "{{ demo_virt.namespace }}"
         virt_platform_identities: "{{ demo_virt_identities }}"
         virt_platform_alert: "{{ demo_virt_alert }}"
+        virt_platform_relabel: "{{ demo_virt_relabel }}"
 
     - name: Create the VMs and add them to this run
       ansible.builtin.include_role:

@@ -7,6 +7,10 @@ vendor_docs_name: messagehub-docs
 # The pages, from this repository. They stand for a vendor's public site, not ACME's approved knowledge,
 # so they are published from the laptop's copy rather than read from main like the corpus.
 vendor_docs_source: "{{ role_path }}/../../vendor-docs/messagehub"
+# How the report names the site, and the page the check reads through the route besides the sitemap.
+# An optional extension serves its own sites with the same role (DD38).
+vendor_docs_title: MessageHub's site
+vendor_docs_check_page: rate-limits.html
 # Serves the pages with Python's own web server: the same image the build checks use, so no new image.
 vendor_docs_image: registry.access.redhat.com/ubi9/python-312:9.8-1791998425
 vendor_docs_port: 8080

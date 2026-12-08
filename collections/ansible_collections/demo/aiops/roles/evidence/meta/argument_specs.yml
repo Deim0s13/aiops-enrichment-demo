@@ -5,7 +5,7 @@ argument_specs:
     description:
       - Finds the incident's configuration item in the service map. An item not in the map gets no diagnostics, so
         the incident's text cannot point the diagnostics anywhere else (design 5.2).
-      - Runs the diagnostic role, demo.aiops.diag_ followed by the diagnostic's name. A diagnostic that fails or times
+      - Runs the diagnostic role, demo.aiops.diag_ followed by the diagnostic's name, or the role an extension names. A diagnostic that fails or times
         out publishes a gap item instead, so the workflow carries on (M3 exit criterion).
       - Publishes the items as the workflow artefact diagnostics_evidence_ followed by the diagnostic's name, with
         the collection time added and each fact cut to the limit.
@@ -13,8 +13,28 @@ argument_specs:
       evidence_diagnostic:
         type: str
         required: true
-        choices: [pod_status, metrics, changes, logs, database]
-        description: Which diagnostic to run.
+        description: >-
+          Which diagnostic to run: the core's pod_status, metrics, changes, logs or database, or an optional extension's,
+          which names its own role, evidence_id_prefix and evidence_source_name (DD38). It names the workflow artefact.
+      evidence_kinds:
+        type: list
+        elements: str
+        description: The kinds of configuration item the diagnostic looks at (workload, the default kind, unless set).
+      evidence_role:
+        type: str
+        description: The role that runs the diagnostic; demo.aiops.diag_ followed by the diagnostic's name if empty.
+      evidence_id_prefix:
+        type: str
+        description: Prefix of the evidence IDs, such as EV-VM; required for an extension's diagnostic.
+      evidence_source_name:
+        type: str
+        description: The evidence's source, such as openshift.virtualization; required for an extension's diagnostic.
+      evidence_needs_cluster:
+        type: bool
+        description: Whether the job must carry a cluster credential (K8S_AUTH_HOST and K8S_AUTH_API_KEY).
+      evidence_gap_unmapped:
+        type: bool
+        description: Report an item missing from the service map as a gap in this diagnostic's evidence.
       evidence_cmdb_ci:
         type: str
         description: The incident's configuration item, by name, as the trigger passed it.

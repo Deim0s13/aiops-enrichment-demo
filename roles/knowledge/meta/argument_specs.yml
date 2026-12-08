@@ -25,6 +25,10 @@ argument_specs:
         type: dict
         required: true
         description: The repository, with url, owner, name and branch.
+      knowledge_corpus_extra_dirs:
+        type: list
+        elements: str
+        description: Further corpus directories in the repository, from an optional extension (DD38).
       knowledge_checks:
         type: bool
         description: Prove the index as the read-only identity.
@@ -53,6 +57,10 @@ argument_specs:
       knowledge_source_ref:
         type: str
         description: The commit or branch to read the corpus at; the repository's branch by default.
+      knowledge_corpus_extra_dirs:
+        type: list
+        elements: str
+        description: Further corpus directories in the repository, from an optional extension (DD38).
       knowledge_github_token:
         type: str
         description: A token that can read the repository; the read-only token from Vault by default.

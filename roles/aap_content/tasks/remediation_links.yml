@@ -1,7 +1,8 @@
 ---
 # DD35: the catalogue the work note job is given, with the address of each catalogued job that is built
-# in AAP, so the note can link to it. Run before the content is declared, when a first build finds no
-# jobs yet, and again after it is applied (main.yml), which then gives the note job the links.
+# in AAP, so the note can link to it: the core's, and those an optional extension declares itself
+# (DD38). Run before the content is declared, when a first build finds no jobs yet, and again after it
+# is applied (main.yml), which then gives the note job the links.
 # Sets aap_content_catalogue_linked.
 
 - name: Find the catalogued jobs in AAP
@@ -12,7 +13,7 @@
     force_basic_auth: true
     validate_certs: "{{ aap_content_validate_certs }}"
     status_code: [200, 401, 403, 404]
-  loop: "{{ aap_content_remediation_templates | dict2items }}"
+  loop: "{{ aap_content_remediation_templates | combine(aap_content_linked_templates) | dict2items }}"
   loop_control:
     label: "{{ item.value }}"
   register: aap_content_remediation_found
@@ -33,7 +34,8 @@
       {%- set ns = namespace(out=[]) -%}
       {%- for entry in aap_content_catalogue -%}
       {%- if entry.id in ids.map -%}
-      {%- set ns.out = ns.out + [entry | combine({'job_template': aap_content_remediation_templates[entry.id],
+      {%- set ns.out = ns.out + [entry | combine({'job_template': (aap_content_remediation_templates
+            | combine(aap_content_linked_templates))[entry.id],
             'launch_url': aap_content_url ~ '/execution/templates/job-template/' ~ ids.map[entry.id] ~ '/details'})] -%}
       {%- else -%}
       {%- set ns.out = ns.out + [entry] -%}

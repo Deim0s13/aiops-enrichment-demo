@@ -3,6 +3,16 @@
 # step. The job's credential (DD20) supplies the cluster connection as K8S_AUTH_HOST, K8S_AUTH_API_KEY
 # and K8S_AUTH_SSL_CA_CERT: a time-limited token for the read-only aiops-diagnostics service account.
 evidence_cmdb_ci: ""
+# The kinds of configuration item this diagnostic looks at; an item of another kind gets nothing from it.
+evidence_kinds: [workload]
+# An optional extension's diagnostic (DD38) names its own role, evidence ID prefix and source, and may
+# need no cluster credential. Empty: the core's, from the diagnostic's name.
+evidence_role: ""
+evidence_id_prefix: ""
+evidence_source_name: ""
+evidence_needs_cluster: true
+# Whether an item missing from the service map is reported as a gap in this diagnostic's evidence.
+evidence_gap_unmapped: "{{ evidence_diagnostic != 'database' }}"
 # Most items one diagnostic may publish, and the longest fact.
 evidence_max_items: 8
 evidence_fact_limit: 4000

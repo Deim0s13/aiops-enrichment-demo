@@ -129,6 +129,8 @@
         - { label: create namespaces, attributes: { verb: create, resource: namespaces } }
         - { label: change the monitoring configuration, attributes: { verb: patch, resource: configmaps, namespace: openshift-monitoring } }
         - { label: change the platform Alertmanager, attributes: { verb: patch, resource: secrets, namespace: openshift-monitoring } }
+        - label: label a shipped alert at source
+          attributes: { verb: create, group: monitoring.openshift.io, resource: alertrelabelconfigs, namespace: openshift-monitoring }
         - { label: create VMs, attributes: { verb: create, group: kubevirt.io, resource: virtualmachines, namespace: "{{ demo_virt.namespace }}" } }
       loop_control:
         label: "{{ item.label }}"

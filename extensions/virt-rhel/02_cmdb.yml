@@ -1,0 +1,59 @@
+---
+# Extension step X2: the guests in ServiceNow's CMDB (DD43). Phase 04, run with this inventory, creates
+# each guest's Linux server and virtual machine instance, in their classes and with their support
+# groups; this adds what the Virt cluster and the guest agent report, as discovery would, and relates
+# each server to its instance. Run from the repository root, after phase 04:
+#   ansible-navigator run extensions/virt-rhel/02_cmdb.yml --eei localhost/aiops-demo-ee-virt:latest \
+#     -i inventory/hosts.yml -i extensions/virt-rhel/inventory/hosts.yml
+#
+# Safe to rerun: a field that already holds what the Virt cluster reports is left alone.
+
+- name: "Extension X2 | CMDB: the guests' servers and virtual machine instances"
+  hosts: localhost
+  gather_facts: false
+  tags: [virt_cmdb]
+
+  # The Virt cluster's credentials, as the core passes its own cluster's (see playbooks/01_platform.yml).
+  module_defaults:
+    kubernetes.core.k8s_info:
+      host: "{{ secrets_values.virt_api_url }}"
+      api_key: "{{ secrets_values.virt_api_token }}"
+      validate_certs: "{{ demo_virt_validate_certs }}"
+      ca_cert: "{{ virt_access_ca_file | default(omit) }}"
+
+  tasks:
+    - name: Resolve the Virt cluster and ServiceNow secrets
+      ansible.builtin.include_role:
+        name: secrets
+      vars:
+        secrets_groups: [virt, servicenow]
+
+    - name: Check access to the Virt cluster
+      ansible.builtin.include_role:
+        name: virt_access
+      vars:
+        virt_access_validate_certs: "{{ demo_virt_validate_certs }}"
+        virt_access_namespace: "{{ demo_virt.namespace }}"
+        virt_access_require_virtctl: false
+
+    - name: Record what the Virt cluster and the guest agent report, and relate each server to its instance
+      ansible.builtin.include_role:
+        name: virt_cmdb
+      vars:
+        virt_cmdb_namespace: "{{ demo_virt.namespace }}"
+        virt_cmdb_items: "{{ demo_extension_service_map }}"
+
+    - name: Report what X2's CMDB step found and changed
+      ansible.builtin.debug:
+        msg: >-
+          {{ virt_cmdb_report
+             + (virt_cmdb_checks | map(attribute='passed') | map('bool')
+                | zip(virt_cmdb_checks | map(attribute='name'), virt_cmdb_checks | map(attribute='detail'))
+                | map('join', '|') | map('regex_replace', '^True\|(.*)\|(.*)$', 'Check passed: \1 (\2)')
+                | map('regex_replace', '^False\|(.*)\|(.*)$', 'CHECK FAILED: \1 (\2)') | list) }}
+
+    - name: Stop if a check failed
+      ansible.builtin.assert:
+        that: virt_cmdb_checks | map(attribute='passed') | map('bool') | reject | list | length == 0
+        fail_msg: >-
+          {{ virt_cmdb_checks | rejectattr('passed') | map(attribute='name') | map('regex_replace', '^', 'CHECK FAILED: ') | join('; ') }}

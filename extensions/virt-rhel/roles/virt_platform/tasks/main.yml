@@ -103,6 +103,11 @@
     definition: "{{ lookup('ansible.builtin.template', 'alert-rule.yml.j2') | ansible.builtin.from_yaml }}"
   register: virt_platform_rule_result
 
+- name: Add ACME's labels to S8's shipped alert, at source
+  kubernetes.core.k8s:
+    definition: "{{ lookup('ansible.builtin.template', 'alert-relabel.yml.j2') | ansible.builtin.from_yaml }}"
+  register: virt_platform_relabel_result
+
 - name: Report what was found and changed
   ansible.builtin.set_fact:
     virt_platform_report:
@@ -116,3 +121,7 @@
       - >-
         Alert rule {{ virt_platform_alert.name }} (/var/log above {{ (virt_platform_alert.ratio * 100) | int }}% for
         {{ virt_platform_alert.for }}) {{ 'added or updated' if virt_platform_rule_result.changed else 'in place' }}
+      - >-
+        {{ virt_platform_relabel.alert }} in {{ virt_platform_namespace }} labelled at source with service (the VM's name
+        and {{ virt_platform_relabel.service_suffix }}), incident_family {{ virt_platform_relabel.incident_family }} and team
+        {{ virt_platform_relabel.team }}: {{ 'added or updated' if virt_platform_relabel_result.changed else 'in place' }}

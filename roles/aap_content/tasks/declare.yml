@@ -215,6 +215,7 @@
         extra_vars:
           integration_assignment_group: "{{ aap_content_integration_assignment_group }}"
           integration_category: "{{ aap_content_integration_category }}"
+          integration_raise_families: "{{ aap_content_raise_families }}"
         ask_variables_on_launch: true
         allow_simultaneous: false
 
@@ -294,6 +295,34 @@
       - user: "{{ aap_content_integration_eda_user }}"
         job_template: "{{ aap_content_integration_template }}"
         role: execute
+
+# DD38: an optional extension's diagnostics, which it declares itself before this phase runs. Each runs
+# beside the core's five, after the incident is marked pending, and the note waits for it too.
+- name: Add the extension's diagnostics to the workflow
+  ansible.builtin.set_fact:
+    aap_content_cfg_controller_workflows: "{{ aap_content_workflows_json | from_json }}"
+  vars:
+    aap_content_workflows_json: >-
+      {%- set extra = namespace(nodes=[], ids=[]) -%}
+      {%- for name in aap_content_extra_diagnostics -%}
+      {%- set id = 'extension_' ~ loop.index -%}
+      {%- set extra.ids = extra.ids + [id] -%}
+      {%- set extra.nodes = extra.nodes + [{'identifier': id, 'unified_job_template': name, 'always_nodes': ['note']}] -%}
+      {%- endfor -%}
+      {%- set out = [] -%}
+      {%- for wf in aap_content_cfg_controller_workflows -%}
+      {%- set nodes = [] -%}
+      {%- for node in wf.simplified_workflow_nodes -%}
+      {%- if node.identifier == 'pending' -%}
+      {%- set _ = nodes.append(node | combine({'success_nodes': node.success_nodes + extra.ids})) -%}
+      {%- else -%}
+      {%- set _ = nodes.append(node) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- set _ = out.append(wf | combine({'simplified_workflow_nodes': nodes[:-2] + extra.nodes + nodes[-2:]})) -%}
+      {%- endfor -%}
+      {{ out | to_json }}
+  when: aap_content_extra_diagnostics | length > 0
 
 - name: Declare the content's credentials and the trigger's user
   ansible.builtin.set_fact:
@@ -558,7 +587,8 @@
            'inventory': aap_content_inventory_name,
            'execution_environment': aap_content_ee_name,
            'credentials': [aap_content_refresh_credential, aap_content_github_app_credential],
-           'extra_vars': {'refresh_repository': aap_content_repository, 'refresh_namespace': aap_content_enrichment_namespace},
+           'extra_vars': {'refresh_repository': aap_content_repository, 'refresh_namespace': aap_content_enrichment_namespace,
+                          'refresh_corpus_extra_dirs': aap_content_knowledge_extra_dirs},
            'ask_variables_on_launch': true,
            'allow_simultaneous': false}] }}
     aap_content_cfg_controller_roles: >-

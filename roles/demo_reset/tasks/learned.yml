@@ -104,6 +104,7 @@
         knowledge_repository: "{{ demo_reset_knowledge_repository }}"
         knowledge_source_ref: "{{ demo_reset_commit.json.sha }}"
         knowledge_github_token: "{{ secrets_values.github_reset_token }}"
+        knowledge_corpus_extra_dirs: "{{ demo_reset_knowledge_extra_dirs }}"
 
 - name: Report what was removed
   ansible.builtin.debug:

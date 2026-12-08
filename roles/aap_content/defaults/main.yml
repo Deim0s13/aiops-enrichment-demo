@@ -18,6 +18,14 @@ aap_content_fault_template: "Demo | Trigger memory fault"
 # The jobs enrichment may recommend (design 5.3), each with the configuration items it applies to. The
 # work note step offers the service only those for the incident's item.
 aap_content_catalogue: []
+# DD38: an optional extension's additions, all empty without one. Diagnostic job templates it declares
+# itself, by name, run beside the core's in the workflow; job templates it declares for its catalogue
+# entries, by catalogue ID, are linked from the note; incident families the integration stand-in raises
+# at any severity; and its corpus folders, which the index refresh loads too.
+aap_content_extra_diagnostics: []
+aap_content_linked_templates: {}
+aap_content_raise_families: []
+aap_content_knowledge_extra_dirs: []
 aap_content_templates:
   pending: "AI enrichment | Mark pending"
   note: "AI enrichment | Write work note"

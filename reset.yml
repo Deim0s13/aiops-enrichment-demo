@@ -127,6 +127,7 @@
       vars:
         demo_reset_knowledge_repository: "{{ demo_repository }}"
         demo_reset_knowledge_namespace: "{{ demo_namespaces.enrichment }}"
+        demo_reset_knowledge_extra_dirs: "{{ demo_extension_knowledge_dirs }}"
         demo_reset_knowledge_refresh: "{{ demo_reset_cluster | default(true) | bool }}"
       when: demo_reset_knowledge | default(false) | bool
 

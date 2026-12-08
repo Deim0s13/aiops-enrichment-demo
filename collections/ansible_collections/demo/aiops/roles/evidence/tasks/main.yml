@@ -1,13 +1,20 @@
 ---
+# Each diagnostic looks only at the kinds of item it knows (DD38): the core's at workloads, the default
+# kind, and an optional extension's at its own, such as virtual machines and the servers they run.
 - name: Find the incident's configuration item in the service map
   ansible.builtin.set_fact:
+    evidence_mapped: "{{ evidence_cmdb_ci | length > 0 and evidence_cmdb_ci in evidence_service_map }}"
     evidence_target: >-
       {{ (evidence_service_map[evidence_cmdb_ci] | combine({'service': evidence_cmdb_ci}))
-         if evidence_cmdb_ci | length > 0 and evidence_cmdb_ci in evidence_service_map else {} }}
+         if evidence_cmdb_ci | length > 0 and evidence_cmdb_ci in evidence_service_map
+            and evidence_service_map[evidence_cmdb_ci].kind | default('workload') in evidence_kinds else {} }}
     evidence_prefix: >-
-      {{ {'pod_status': 'EV-POD', 'metrics': 'EV-MET', 'changes': 'EV-CHG', 'logs': 'EV-LOG', 'database': 'EV-DB'}[evidence_diagnostic] }}
-    evidence_source: "{{ {'pod_status': 'openshift.pod_status', 'metrics': 'openshift.metrics', 'changes': 'openshift.rollouts',
-                          'logs': 'openshift.logs', 'database': 'postgresql.status'}[evidence_diagnostic] }}"
+      {{ evidence_id_prefix or {'pod_status': 'EV-POD', 'metrics': 'EV-MET', 'changes': 'EV-CHG', 'logs': 'EV-LOG',
+                                'database': 'EV-DB'}[evidence_diagnostic] }}
+    evidence_source: >-
+      {{ evidence_source_name or {'pod_status': 'openshift.pod_status', 'metrics': 'openshift.metrics',
+                                  'changes': 'openshift.rollouts', 'logs': 'openshift.logs',
+                                  'database': 'postgresql.status'}[evidence_diagnostic] }}
     evidence_items: []
 
 - name: Take the cluster connection from the job's credential
@@ -26,23 +33,25 @@
         that: evidence_api | length > 0 and evidence_token | length > 0
         fail_msg: The job has no cluster credential (K8S_AUTH_HOST and K8S_AUTH_API_KEY are not set).
         quiet: true
+      when: evidence_needs_cluster | bool
 
-    - name: "Run diag_{{ evidence_diagnostic }}"
+    - name: "Run {{ evidence_role or 'demo.aiops.diag_' ~ evidence_diagnostic }}"
       ansible.builtin.include_role:
-        name: "demo.aiops.diag_{{ evidence_diagnostic }}"
+        name: "{{ evidence_role or 'demo.aiops.diag_' ~ evidence_diagnostic }}"
   rescue:
     - name: Record that the diagnostic failed, so the work note can say so
       ansible.builtin.set_fact:
         evidence_items:
           - id: "{{ evidence_prefix }}-GAP"
             source: "{{ evidence_source }}"
-            target: "{{ evidence_target.namespace }}/{{ evidence_target.app }}"
+            target: "{{ evidence_target.namespace | default('') }}/{{ evidence_target.app | default(evidence_target.service) }}"
             fact: >-
               The {{ evidence_diagnostic | replace('_', ' ') }} diagnostic failed, so this evidence is missing:
               {{ (ansible_failed_result.msg | default('unknown error') | string | truncate(300)) }}
             ref: ""
 
-# The database diagnostic applies to few items, so an unmapped one is not a gap in its evidence.
+# The database diagnostic applies to few items, so an unmapped one is not a gap in its evidence; nor is
+# an item of a kind the diagnostic does not look at (DD38).
 - name: Record that there is nothing to diagnose
   ansible.builtin.set_fact:
     evidence_items:
@@ -53,7 +62,7 @@
           No {{ evidence_diagnostic | replace('_', ' ') }} diagnostic was run: the incident's configuration item
           ({{ evidence_cmdb_ci or 'none' }}) is not in the service map.
         ref: ""
-  when: evidence_target | length == 0 and evidence_diagnostic != 'database'
+  when: not evidence_mapped | bool and evidence_gap_unmapped | bool
 
 # Evidence is redacted here, at the source, before it is published (DD28): workflow artefacts are kept
 # in AAP's job records and passed to the next job as variables, so anything left in them would stay in

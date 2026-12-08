@@ -106,8 +106,11 @@
       - "Workflow: {{ aap_content_workflow_name }} ({{ aap_content_templates.values() | join(', ') }}); launched only by {{ aap_content_eda_user }}"
       - >-
         Diagnostics: {{ aap_content_diagnostics.values() | join(', ') }}, in parallel as service account
-        {{ aap_content_diagnostics_sa }}, for {{ aap_content_service_map.keys() | join(', ') }}; token
-        {{ 'renewed' if aap_content_diag_token_new else 'reused' }}, expires {{ aap_content_diag_expires_at }}
+        {{ aap_content_diagnostics_sa }}, for {{ aap_content_service_map | dict2items | rejectattr('value.kind', 'defined')
+        | map(attribute='key') | list | union(aap_content_service_map | dict2items | selectattr('value.kind', 'defined')
+        | selectattr('value.kind', 'equalto', 'workload') | map(attribute='key') | list) | join(', ') }}; token
+        {{ 'renewed' if aap_content_diag_token_new else 'reused' }}, expires {{ aap_content_diag_expires_at }}{{
+        ("; and the extension's " ~ aap_content_extra_diagnostics | join(', ')) if aap_content_extra_diagnostics | length > 0 else '' }}
       - "Trigger: activation {{ aap_content_activation_name }} running; event stream {{ aap_content_stream_url }}"
       - >-
         Integration stand-in: activation {{ aap_content_integration_activation }} running, launching only
