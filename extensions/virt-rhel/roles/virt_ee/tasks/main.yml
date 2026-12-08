@@ -169,7 +169,12 @@
       - /bin/sh
       - "{{ virt_ee_image }}:{{ item.item.tag }}"
       - -c
-      - virtctl version --client | head -1; command -v ssh ssh-keygen
+      # virtctl is a Go program, and Go programs crash under emulation (lfstack.push), so it is run only
+      # in the image built for this laptop. The other image is checked for it without running it; test 7a
+      # proved that build on the cluster.
+      - >-
+        {{ 'virtctl version --client | head -1' if item.item.arch == virt_ee_native_arch
+           else 'test -x /usr/local/bin/virtctl && echo virtctl in place, not run under emulation' }}; command -v ssh ssh-keygen
   loop: "{{ virt_ee_dirs.results }}"
   loop_control:
     label: "{{ item.item.tag }}"

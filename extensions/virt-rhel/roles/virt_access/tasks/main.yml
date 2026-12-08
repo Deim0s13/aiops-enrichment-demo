@@ -107,7 +107,7 @@
 
     - name: Write virtctl's kubeconfig
       ansible.builtin.template:
-        src: kubeconfig.j2
+        src: virtctl-access.yml.j2
         dest: "{{ virt_access_kubeconfig_tempfile.path }}"
         mode: "0600"
       changed_when: false

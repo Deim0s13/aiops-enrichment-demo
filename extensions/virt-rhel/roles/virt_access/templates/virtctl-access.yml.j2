@@ -1,0 +1,24 @@
+# The kubeconfig virtctl uses to reach the Virt cluster (DD39). Named so that .gitignore's kubeconfig* rule,
+# which keeps real kubeconfigs out of the repository, does not hide this template. Rendered at run time only.
+apiVersion: v1
+kind: Config
+clusters:
+  - name: virt
+    cluster:
+      server: {{ secrets_values.virt_api_url | regex_replace('/$', '') }}
+{% if virt_access_ca_file is defined %}
+      certificate-authority: {{ virt_access_ca_file }}
+{% elif not virt_access_validate_certs | bool %}
+      insecure-skip-tls-verify: true
+{% endif %}
+users:
+  - name: build
+    user:
+      token: {{ secrets_values.virt_api_token }}
+contexts:
+  - name: virt
+    context:
+      cluster: virt
+      user: build
+      namespace: {{ virt_access_namespace }}
+current-context: virt

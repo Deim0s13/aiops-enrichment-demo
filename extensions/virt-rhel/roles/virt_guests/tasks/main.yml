@@ -155,8 +155,10 @@
     ansible_become: true
     ansible_python_interpreter: "{{ virt_guests_guest_python }}"
     ansible_ssh_private_key_file: "{{ virt_guests_key_files.build }}"
+    # -F /dev/null: the run's own settings only, never the laptop's ~/.ssh/config, which Ansible Navigator
+    # mounts and which may hold macOS-only options that Linux SSH refuses.
     ansible_ssh_common_args: >-
-      -o ProxyCommand="{{ virt_guests_proxy_command }} vm/{{ vm.name }} 22"
+      -F /dev/null -o ProxyCommand="{{ virt_guests_proxy_command }} vm/{{ vm.name }} 22"
       -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={{ virt_guests_keydir.path }}/known_hosts
   loop: "{{ virt_guests_vms }}"
   loop_control:

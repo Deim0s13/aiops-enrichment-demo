@@ -103,6 +103,9 @@
   ansible.builtin.command:
     argv:
       - ssh
+      # The run's own settings only, never the laptop's ~/.ssh/config (see virt_guests).
+      - -F
+      - /dev/null
       - -o
       - "ProxyCommand={{ virt_checks_proxy_command }} vm/{{ virt_checks_app_vm }} 22"
       - -o

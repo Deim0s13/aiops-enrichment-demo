@@ -82,14 +82,14 @@ Your session token. **On a later day with the same environment**, log in again a
 oc whoami -t | tr -d '\n' | v kv patch -mount=aiops-demo virt api_token=-
 ```
 
-Then Lightspeed's organisation ID and activation key, typed at the prompts. The key is not shown as you type:
+Then Lightspeed's organisation ID and activation key, typed at the prompts. The key is not shown as you type. These work in zsh, the Mac's shell, and in bash:
 
 ```bash
-read -r -p "Organisation ID: " ORG && printf '%s' "$ORG" | v kv put -mount=aiops-demo lightspeed org_id=- && unset ORG
+printf 'Organisation ID: ' && read -r ORG && printf '%s' "$ORG" | v kv put -mount=aiops-demo lightspeed org_id=- && unset ORG
 ```
 
 ```bash
-read -rs -p "Activation key name: " KEY && echo && printf '%s' "$KEY" | v kv patch -mount=aiops-demo lightspeed activation_key=- && unset KEY
+printf 'Activation key name: ' && read -rs KEY && echo && printf '%s' "$KEY" | v kv patch -mount=aiops-demo lightspeed activation_key=- && unset KEY
 ```
 
 Check the names in both; this shows names only:
