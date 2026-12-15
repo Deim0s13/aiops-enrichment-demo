@@ -366,7 +366,7 @@ ansible-navigator run playbooks/00_preflight.yml \
 | "Vault is sealed" | The laptop or Podman machine restarted. Unseal as above |
 | "Vault refused the ... AppRole login" or "approle.env has no credentials for ..." | The secret IDs expired or were rotated, or `approle.env` was not sourced in this terminal. Issue new ones as above |
 | "The ServiceNow PDI is hibernating" | Sign in at developer.servicenow.com to wake it, and wait until it shows as online. Preflight, phases 04, 07 and 08, `verify.yml` and `reset.yml` all check first. PDIs hibernate after a period without use and are reclaimed if left long enough |
-| "ServiceNow did not accept the administrator credentials" | The PDI password changes when an instance is reclaimed or upgraded. Update `aiops-demo/servicenow` |
+| "ServiceNow did not accept the administrator credentials" | The PDI password changes when an instance is reclaimed or upgraded. Update `aiops-demo/servicenow`. If the instance itself was reclaimed and you have a new one, follow section 15 of the [build guide](build-guide.md), which also rebuilds what the demo needs inside it. On a newer PDI, also check that `admin` holds `snc_basic_auth_api_access` (step 3) |
 | "The API presents a certificate signed by a CA that is not publicly trusted" | Load the cluster's CA bundle, as in step 3 of [build-guide.md](build-guide.md) |
 | "registry.redhat.io rejected registry_username and registry_password" | The registry service account was deleted or its token regenerated. Check it at access.redhat.com/terms-based-registry and update `aiops-demo/entitlements` |
 | "Red Hat single sign-on rejected automation_hub_token" | The offline token expired after 30 days without use. Generate a new one and update it in Vault |

@@ -2,7 +2,7 @@
 
 This guide builds the demo on a demo environment, one phase at a time. Follow it for every new environment. It assumes [laptop-setup.md](laptop-setup.md) is complete: Vault holds your entitlements and ServiceNow credentials, the execution environment is built, and preflight passes with the cluster checks skipped.
 
-Every phase is implemented, and the guide covers the whole build, from ordering an environment to resetting between demonstrations. Section 13 explains how to run the scenarios by hand, and section 14 how to verify and reset.
+Every phase is implemented, and the guide covers the whole build, from ordering an environment to resetting between demonstrations. Section 13 explains how to run the scenarios by hand, and section 14 how to verify and reset. Section 15 covers moving the demo to a new ServiceNow PDI, when the old one is reclaimed.
 
 | Step | What you end up with | Time |
 |---|---|---|
@@ -614,6 +614,82 @@ It first restarts `payments-notify` with a new pod and waits until it is ready. 
 
 Last, it waits for the alerts in `demo-payments` to clear (the OOMKilled alert lasts five minutes after a kill, so this can take that long), closes anything raised meanwhile, and checks that nothing is running: no open demo incidents, no alerts firing, `payments-notify` ready with no restarts, and `payments-db` ready and re-armed. It ends by saying what is ready, with AAP's address, the demo control, the command for `acme.oncall`'s password, what happened to approved knowledge, and the scenario order. If something is still running, it says what and stops: run it again a few minutes later. Nothing else in the PDI or the cluster is touched.
 
+## 15 Moving to a new ServiceNow PDI
+
+ServiceNow reclaims a PDI that is 90 days old and has had no direct sign-in for 10 days (section 8), and an instance sometimes has to be replaced for other reasons. You find out when the developer site shows no instance, or offers to request a new one, or when preflight reports that ServiceNow did not accept the administrator credentials and the password on the developer site does not work either.
+
+Nothing about the PDI is kept in this repository. Its address and administrator password live only in Vault, and everything the demo needs inside it is created by the build. So moving to a new PDI means updating Vault and rerunning the phases that write to ServiceNow, against the same cluster; the cluster, OpenShift AI, AAP and the knowledge index are untouched. Nothing is carried over from the old PDI: its incidents, work notes and change requests go with it.
+
+1. **Request the new PDI** at developer.servicenow.com and sign in to it once, directly, in a browser. The developer site shows its address and the `admin` password.
+
+2. **Update Vault.** Run each command on its own; the ones that prompt wait for you, and nothing shows as you paste a secret. In a new terminal, go to the repository and activate the virtual environment:
+
+   ```bash
+   cd ~/Projects/aiops-enrichment-demo && source ~/.venvs/aiops-demo/bin/activate
+   ```
+
+   Start the Podman machine. If it says the machine is already running, carry on:
+
+   ```bash
+   podman machine start
+   ```
+
+   Start and unseal Vault, which always starts sealed. Paste the unseal key from your password manager:
+
+   ```bash
+   printf 'Unseal key: ' && read -rs AIOPS_VAULT_UNSEAL_KEY && echo && export AIOPS_VAULT_UNSEAL_KEY
+   ```
+
+   ```bash
+   ansible-playbook playbooks/00_secrets.yml ; unset AIOPS_VAULT_UNSEAL_KEY
+   ```
+
+   Writing to Vault needs the root token, from your password manager (or from `~/.config/aiops-demo/vault-init.json`, if you kept it), and the `v` function:
+
+   ```bash
+   printf 'Root token: ' && read -rs VAULT_TOKEN && echo && export VAULT_TOKEN
+   ```
+
+   ```bash
+   v() { podman exec -i -e VAULT_TOKEN aiops-demo-vault vault "$@"; }
+   ```
+
+   The new PDI's address, such as `https://dev123456.service-now.com`, with no trailing slash:
+
+   ```bash
+   printf 'Instance URL: ' && read -r T && printf %s "$T" | v kv patch -mount=aiops-demo servicenow instance_url=- ; unset T
+   ```
+
+   Its `admin` password:
+
+   ```bash
+   printf 'Admin password: ' && read -rs T && echo && printf %s "$T" | v kv patch -mount=aiops-demo servicenow admin_password=- ; unset T
+   ```
+
+   The user name is usually still `admin`; if the developer site shows another, update `admin_username` as in [laptop setup](laptop-setup.md), step 3. Then drop the root token, which the phases do not use, and load the AppRole credentials they do use:
+
+   ```bash
+   unset VAULT_TOKEN && source ~/.config/aiops-demo/approle.env
+   ```
+
+   If preflight then says Vault refused an AppRole login, the secret IDs have expired (after 7 days): issue new ones as in section 2.
+
+3. **Let `admin` use the API.** Newer PDIs refuse API logins from interactive accounts until they hold `snc_basic_auth_api_access`. This is once per instance, so a new PDI needs it again: follow *Let `admin` use the API* in [laptop setup](laptop-setup.md), step 3.
+
+4. **Run preflight** (section 4). It checks that the new PDI is awake and accepts the administrator credentials.
+
+5. **Rerun phase 04** (section 8). It creates the incident fields, groups, configuration items, custom roles, service identities, guard business rules and notification on the new PDI. Each identity's stored password no longer works there, so the phase sets a new one and updates its Secret in the cluster: expect `password set (the stored password no longer works)` for each, and every record created.
+
+6. **Rerun phase 07** (section 12). The execution environment does not need publishing again. The phase brings AAP's ServiceNow credentials up to date with the new address and passwords, and creates the trigger on the new PDI: the REST Message that holds the event stream's address and token, and the business rules for enrichment and, with the knowledge bot, for the knowledge loop, with the *ACME resolution notes* template. Its end-to-end checks prove the new PDI, AAP and the enrichment service work together.
+
+7. **Rerun phase 08** (section 13). It creates the decommissioning change request that scenario S4's changes diagnostic finds, and checks each fault through to an enriched incident on the new PDI.
+
+8. **Run `verify.yml`** (section 14).
+
+If the optional extension is enabled ([extensions/virt-rhel](../extensions/virt-rhel/README.md)), run phases 04, 07 and 08 with both inventories, as every core phase then runs, and run the extension's `02_cmdb.yml` after phase 04, so the guests' configuration items have what the Virt cluster reports and are related again.
+
+If the cluster has gone too, build the new environment from section 1 with the new PDI already in Vault: the first run of phase 04 sets everything up on it, as above.
+
 ## Finish your session
 
 Stop Vault. Your secrets stay encrypted on its volume:
@@ -627,6 +703,7 @@ podman stop aiops-demo-vault
 | Symptom | Cause and fix |
 |---|---|
 | "This run uses verbosity 3" | Secrets are not read at `-vvv` and above. Use `-vv` |
+| The developer site shows no PDI, or offers to request a new one | ServiceNow reclaimed the instance. Request a new one and follow section 15 |
 | "502 Bad Gateway" from `snow_adc`, in any phase that calls ServiceNow | The PDI is asleep, waking, or unavailable on ServiceNow's side. Wake it from the developer site and wait until you can sign in to it, then rerun. If the developer site shows it offline with no way to wake it, check the ServiceNow community for a PDI outage and wait. Nothing in the build needs changing |
 | "did not accept the token", in preflight or at the start of any phase | The session token expired. Log in again and repeat the `api_token` line in step 3 |
 | `401 Unauthorized` from a Kubernetes task partway through a phase | The session token expired during the run. Log in again, repeat the `api_token` line in step 3 and rerun the phase, which is safe to rerun |
